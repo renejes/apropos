@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { DocumentExcerpt, ProjectState, Source } from '../../../../shared/types'
+import { sourceSubQuestionIds, type DocumentExcerpt, type ProjectState, type Source } from '../../../../shared/types'
 import { Badge, Button, Card, EmptyState, Icon, SectionTitle, fmtDate, quoteBadge, statusBadge } from '../../components/ui'
 
 /**
@@ -51,7 +51,7 @@ export default function SourcesTab({
     let list = state.sources
     if (filter === 'pending') list = list.filter((s) => s.review_status === 'pending' || s.review_status === 'ai_checked')
     if (filter === 'problems') list = list.filter((s) => s.quote_verified === 0 || s.url_resolved === 0)
-    if (filter === 'unassigned') list = list.filter((s) => !s.sub_question_id && s.review_status !== 'rejected')
+    if (filter === 'unassigned') list = list.filter((s) => sourceSubQuestionIds(s).length === 0 && s.review_status !== 'rejected')
     if (query.trim() && ftsIds) {
       // FTS-Treffer + URL-Substring (URLs sind nicht im FTS-Index)
       const q = query.toLowerCase()
@@ -132,10 +132,12 @@ export default function SourcesTab({
                     </Badge>
                   )}
                   {state.subQuestions.length > 0 &&
-                    (s.sub_question_id ? (
-                      <Badge tone="slate" icon="checklist">
-                        {state.subQuestions.find((q) => q.id === s.sub_question_id)?.question.slice(0, 48) ?? 'Teilfrage'}
-                      </Badge>
+                    (sourceSubQuestionIds(s).length > 0 ? (
+                      sourceSubQuestionIds(s).map((sqId) => (
+                        <Badge key={sqId} tone="slate" icon="checklist">
+                          {state.subQuestions.find((q) => q.id === sqId)?.question.slice(0, 48) ?? 'Teilfrage'}
+                        </Badge>
+                      ))
                     ) : (
                       s.review_status !== 'rejected' && (
                         <Badge tone="amber" icon="link_off">
@@ -251,24 +253,36 @@ function SourceDetail({
               .join(' · ')}
           </Field>
         )}
-        <Field label="Teilfrage">
-          <select
-            value={s.sub_question_id ?? ''}
-            onChange={async (e) => {
-              await window.api.assignSource(s.id, e.target.value || null)
-              onReload()
-            }}
-            className="field w-full text-sm"
-          >
-            <option value="">— nicht zugeordnet (zählt bei keiner Teilfrage) —</option>
-            {state.subQuestions
-              .filter((sq) => sq.status !== 'dropped')
-              .map((sq) => (
-                <option key={sq.id} value={sq.id}>
-                  {sq.question}
-                </option>
-              ))}
-          </select>
+        <Field label="Teilfragen">
+          {state.subQuestions.filter((sq) => sq.status !== 'dropped').length === 0 ? (
+            <span className="text-xs text-muted">Noch keine Teilfragen geplant.</span>
+          ) : (
+            <div className="space-y-1">
+              {state.subQuestions
+                .filter((sq) => sq.status !== 'dropped')
+                .map((sq) => {
+                  const current = sourceSubQuestionIds(s)
+                  const checked = current.includes(sq.id)
+                  return (
+                    <label key={sq.id} className="flex items-start gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={checked}
+                        onChange={async (e) => {
+                          const next = e.target.checked
+                            ? [...current, sq.id]
+                            : current.filter((id) => id !== sq.id)
+                          await window.api.assignSource(s.id, next)
+                          onReload()
+                        }}
+                      />
+                      <span>{sq.question}</span>
+                    </label>
+                  )
+                })}
+            </div>
+          )}
         </Field>
 
         <Field label="Wörtlicher Beleg">

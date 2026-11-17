@@ -109,3 +109,29 @@ body {
 *::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* PDF.js TextLayer für direktes Markieren & Belegen im PDF-Viewer */
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+
+.pdf-text-layer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text-layer ::selection {
+  background: rgba(24, 95, 165, 0.28);
+  color: transparent;
+}
+

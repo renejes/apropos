@@ -120,11 +120,13 @@ export default function PlanTab({
   state,
   onReload,
   onOpenSource,
+  onOpenClaim,
   onOpenProject,
 }: {
   state: ProjectState
   onReload: () => void
   onOpenSource?: (sourceId: string) => void
+  onOpenClaim?: () => void
   onOpenProject?: (id: string) => void
 }) {
   const pending = state.pendingBriefDraft
@@ -212,6 +214,7 @@ export default function PlanTab({
         </div>
         <div className="mx-auto mt-8 w-full max-w-2xl space-y-6">
           <StepList steps={steps} />
+          <PenwrightLinkCard state={state} onReload={onReload} />
           <ProjectNotesCard state={state} onReload={onReload} />
           <SeedFilesCard state={state} onReload={onReload} />
           <RelatedResearchCard state={state} onReload={onReload} onOpenProject={onOpenProject} />
@@ -268,6 +271,7 @@ export default function PlanTab({
           <StepList steps={steps} />
         </Card>
 
+        <PenwrightLinkCard state={state} onReload={onReload} />
         <ProjectNotesCard state={state} onReload={onReload} />
         <SeedFilesCard state={state} onReload={onReload} />
         <RelatedResearchCard state={state} onReload={onReload} onOpenProject={onOpenProject} />
@@ -285,6 +289,7 @@ export default function PlanTab({
           state={state}
           refreshKey={coverageKey}
           onOpenSource={onOpenSource}
+          onOpenClaim={onOpenClaim}
         />
 
         {latestWave && (
@@ -526,6 +531,83 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       <div className="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">{label}</div>
       {children}
     </div>
+  )
+}
+
+function PenwrightLinkCard({ state, onReload }: { state: ProjectState; onReload: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const linkedDir = state.project.penwright_dir ?? null
+  const signedCount = state.sources.filter((s) => s.review_status === 'human_signed').length
+
+  const linkOrSync = async (pickNew: boolean) => {
+    setBusy(true)
+    setNotice(null)
+    try {
+      let target = linkedDir ?? undefined
+      if (pickNew || !target) {
+        const picked = await window.api.pickDirectory('Penwright-Projektordner wählen (Hausarbeit)')
+        if (!picked) return
+        target = picked
+      }
+      const res = await window.api.syncPenwright({ project_id: state.project.id, out_dir: target })
+      setNotice(
+        `Synchronisiert: ${res.signed_count} übernommene Quelle${res.signed_count === 1 ? '' : 'n'} (${res.with_pdf_count} mit PDF-Link) + ${res.dossier_file}`
+      )
+      onReload()
+    } catch (err) {
+      setNotice(String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, ''))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const unlink = async () => {
+    setBusy(true)
+    setNotice(null)
+    try {
+      await window.api.unlinkPenwright(state.project.id)
+      onReload()
+    } catch (err) {
+      setNotice(String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, ''))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card className="p-4">
+      <SectionTitle>Penwright-Hausarbeit (ohne Zotero)</SectionTitle>
+      <p className="mb-3 text-xs leading-relaxed text-muted">
+        Verknüpfe den Projektordner deiner Penwright-Hausarbeit. Übernommene Quellen landen dann automatisch live in{' '}
+        <code className="font-mono">references.bib</code> (inkl. verlinkter Quell-PDFs ohne Kopie) und als Spickzettel in{' '}
+        <code className="font-mono">apropos-dossier.md</code>.
+      </p>
+      {linkedDir ? (
+        <div className="mb-3 border border-hairline bg-wash px-3 py-2 text-xs">
+          <div className="font-mono text-fg break-all">{linkedDir}</div>
+          <div className="mt-1 text-muted">
+            Auto-Sync aktiv · {signedCount} übernommene Quelle{signedCount === 1 ? '' : 'n'} bereit
+          </div>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" disabled={busy} onClick={() => void linkOrSync(false)}>
+          {linkedDir ? 'Jetzt synchronisieren' : 'Penwright-Projekt verknüpfen'}
+        </Button>
+        {linkedDir && (
+          <>
+            <Button disabled={busy} onClick={() => void linkOrSync(true)}>
+              Ordner ändern
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => void unlink()}>
+              Lösen
+            </Button>
+          </>
+        )}
+      </div>
+      {notice && <p className="mt-2 text-xs text-muted">{notice}</p>}
+    </Card>
   )
 }
 

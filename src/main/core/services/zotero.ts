@@ -9,6 +9,7 @@ import { extractPdfText, MAX_PDF_BYTES } from '../enforce/pdf'
 import { sourceToBibtex } from './bibliography-format'
 import { assertUnreadWorkBuffer, requireAdoptedBrief, requireSearchReflection, ServiceError } from './research'
 import type { Source } from '../../../shared/types'
+import { formatStructuredCreator } from '../../../shared/authors'
 import { zoteroDocumentUrl } from '../../../shared/zotero-ref'
 
 /**
@@ -153,8 +154,10 @@ function readAuthors(item: ZoteroItem): string[] {
     .map((creator) => {
       const rec = creator as { name?: string; firstName?: string; lastName?: string; creatorType?: string }
       if (rec.creatorType && rec.creatorType !== 'author') return ''
-      if (typeof rec.name === 'string' && rec.name.trim()) return rec.name.trim()
-      return [rec.firstName, rec.lastName].filter(Boolean).join(' ').trim()
+      if (typeof rec.name === 'string' && rec.name.trim()) {
+        return formatStructuredCreator({ name: rec.name }) ?? ''
+      }
+      return formatStructuredCreator({ given: rec.firstName, family: rec.lastName }) ?? ''
     })
     .filter(Boolean)
 }
@@ -438,7 +441,9 @@ export async function ingestZoteroPdf(repo: Repo, raw: unknown, actor: string): 
     actor,
     origin: 'fetched',
     filename,
+    external_path: path,
     page_starts: extracted.pageStarts,
+    page_labels: extracted.pageLabels,
   })
   const sourceUrl = doi ? `https://doi.org/${doi}` : `zotero://select/library/items/${input.zotero_key}`
   repo.markScreeningFetched(input.project_id, sourceUrl, doc.id, doi, actor)
@@ -488,7 +493,7 @@ export async function exportSignedToZotero(repo: Repo, projectId: string): Promi
   if (!project) {
     throw new ServiceError('project_not_found', `Projekt ${projectId} existiert nicht.`, 'Rufe list_projects auf.')
   }
-  const adopted = repo.listSources(projectId).filter((source) => source.review_status === 'human_signed')
+  const adopted = repo.listSources(projectId).filter((source) => source.review_status === 'human_signed' && !source.is_retracted)
   const signed = adopted.filter((source) => source.citekey)
   const skipped = adopted.length - signed.length
   if (signed.length === 0) {

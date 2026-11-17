@@ -10,8 +10,9 @@ import { snowballLiterature } from './core/services/literature'
 import { exportSignedToZotero, zoteroStatus } from './core/services/zotero'
 import { writeWritingPack } from './core/export/writing-pack'
 import { writeEasyWriting } from './core/export/easy-writing'
+import { autoSyncLinkedPenwright, syncToPenwright } from './core/export/penwright'
 import { seedDemoProject } from './core/seed'
-import { computeCoverage, ingestUploadedFiles, fulfillCaptureFromInbox, ServiceError, resolveCorpusProjectId, assertCorpusWritable, recordSource, recordExclusion, assertReportCitesOnlySigned } from './core/services/research'
+import { assignSource, computeCoverage, ingestUploadedFiles, fulfillCaptureFromInbox, ServiceError, resolveCorpusProjectId, assertCorpusWritable, recordSource, recordExclusion, assertReportCitesOnlySigned } from './core/services/research'
 import { adoptResearchBrief, draftResearchBrief } from './core/services/brief'
 import { excludeScreeningCandidate, includeScreeningCandidate, maybeScreeningCandidate } from './core/services/screening'
 import { addWatchlistEntry, removeWatchlistEntry, signCarrierProfileHuman } from './core/services/carriers'
@@ -158,18 +159,24 @@ export function registerIpc(deps: IpcDeps): void {
 
   ipcMain.handle('sources:sign', (_e, sourceId: string, verdict: 'human_signed' | 'rejected', note: string | null) => {
     repo.signSourceHuman(sourceId, verdict, note, HUMAN)
-    return repo.getSource(sourceId)
+    const updated = repo.getSource(sourceId)
+    if (updated) autoSyncLinkedPenwright(repo, updated.project_id, HUMAN)
+    return updated
   })
   ipcMain.handle('biblio:accept', async (_e, suggestionId: string) => {
     try {
-      return await acceptBiblioSuggestion(repo, suggestionId, HUMAN)
+      const res = await acceptBiblioSuggestion(repo, suggestionId, HUMAN)
+      autoSyncLinkedPenwright(repo, res.source.project_id, HUMAN)
+      return res
     } catch (err) {
       throw ipcError(err)
     }
   })
   ipcMain.handle('biblio:imprint', (_e, input: unknown) => {
     try {
-      return saveSourceImprint(repo, input, HUMAN)
+      const updated = saveSourceImprint(repo, input, HUMAN)
+      autoSyncLinkedPenwright(repo, updated.project_id, HUMAN)
+      return updated
     } catch (err) {
       throw ipcError(err)
     }
@@ -251,9 +258,17 @@ export function registerIpc(deps: IpcDeps): void {
     toggleMark(repo, { project_id: projectId, entity_type: entityType, entity_id: entityId }, HUMAN)
   )
 
-  ipcMain.handle('sources:assign', (_e, sourceId: string, subQuestionId: string | null) =>
-    repo.assignSourceToSubQuestion(sourceId, subQuestionId, HUMAN)
-  )
+  ipcMain.handle('sources:assign', (_e, sourceId: string, subQuestionIdOrIds: string | string[] | null) => {
+    try {
+      const updated = Array.isArray(subQuestionIdOrIds)
+        ? assignSource(repo, { source_id: sourceId, sub_question_ids: subQuestionIdOrIds, mode: 'replace' }, HUMAN)
+        : assignSource(repo, { source_id: sourceId, sub_question_id: subQuestionIdOrIds, mode: 'replace' }, HUMAN)
+      autoSyncLinkedPenwright(repo, updated.project_id, HUMAN)
+      return updated
+    } catch (err) {
+      throw ipcError(err)
+    }
+  })
 
   ipcMain.handle('documents:list', (_e, projectId: string) => {
     const corpusId = resolveCorpusProjectId(repo, projectId)
@@ -507,13 +522,15 @@ export function registerIpc(deps: IpcDeps): void {
     (_e, projectId: string, contentMarkdown: string, parentVersionId: string | null, changeSummary: string | null) => {
       try {
         assertReportCitesOnlySigned(repo, projectId, contentMarkdown)
-        return repo.addReportVersion({
+        const version = repo.addReportVersion({
           project_id: projectId,
           content_markdown: contentMarkdown,
           parent_version_id: parentVersionId,
           change_summary: changeSummary,
           actor: HUMAN,
         })
+        autoSyncLinkedPenwright(repo, projectId, HUMAN)
+        return version
       } catch (err) {
         throw ipcError(err)
       }
@@ -632,6 +649,22 @@ export function registerIpc(deps: IpcDeps): void {
       }
     ) => writeEasyWriting(repo, input, HUMAN)
   )
+
+  ipcMain.handle(
+    'export:penwright',
+    (_e, input: { project_id: string; out_dir?: string }) => {
+      try {
+        return syncToPenwright(repo, input, HUMAN)
+      } catch (err) {
+        throw ipcError(err)
+      }
+    }
+  )
+
+  ipcMain.handle('penwright:unlink', (_e, projectId: string) => {
+    repo.setPenwrightDir(projectId, null, HUMAN)
+    return { unlinked: true }
+  })
 
   ipcMain.handle('data:info', (): DataRootInfo => {
     return describeDataRoot({

@@ -372,7 +372,9 @@ function copyRelatedDocument(repo: Repo, intoProjectId: string, sourceDoc: Fetch
     actor,
     origin,
     filename,
+    external_path: copiedName ? null : sourceDoc.external_path ?? null,
     page_starts: sourceDoc.page_starts,
+    page_labels: sourceDoc.page_labels ?? null,
     status: 'used',
     document_role: sourceDoc.document_role,
   })

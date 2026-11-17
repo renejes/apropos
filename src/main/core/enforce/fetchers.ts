@@ -38,6 +38,9 @@ export interface SourceTextResult {
   status: number | null
   note: string
   pageStarts?: number[] | null
+  pageLabels?: string[] | null
+  /** Originale PDF-Bytes, damit fetch_source die Datei im Korpus behält und Penwright sie verlinken kann. */
+  pdfBytes?: Uint8Array | null
   /** Roh-HTML, nur wenn der Body HTML war — für Impressum-Links, nicht zum Zitieren. */
   html?: string | null
 }
@@ -240,6 +243,8 @@ export async function fetchSourceText(rawUrl: string): Promise<SourceTextResult>
           status: res.status,
           note: `ok (pdf, ${extracted.pages} Seite(n), ${contentType || 'application/pdf'})`,
           pageStarts: extracted.pageStarts,
+          pageLabels: extracted.pageLabels,
+          pdfBytes: bytes,
         }
       } catch (err) {
         return {

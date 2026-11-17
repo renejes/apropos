@@ -12,7 +12,7 @@ import type { JournalMode } from '../../shared/types'
 export type DB = Database.Database
 
 /** Exportiert, damit Tests gegen den tatsächlichen Stand prüfen statt gegen eine abgeschriebene Zahl. */
-export const SCHEMA_VERSION = 21 // v21 Impressum der Quelle (Band, Heft, Seiten, Verlag, Ort, Auflage, Herausgeber, Bandtitel)
+export const SCHEMA_VERSION = 24 // v24 Retraction-Guard + methodische Studien-Metadaten (study_design, sample_size, peer_reviewed)
 
 const SCHEMA = /* sql */ `
 CREATE TABLE IF NOT EXISTS projects (
@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS projects (
   mode         TEXT NOT NULL DEFAULT 'academic' CHECK (mode IN ('academic','business')),
   policy_preset TEXT,
   easy_writing_dir TEXT,
+  penwright_dir TEXT,
   kind         TEXT NOT NULL DEFAULT 'research' CHECK (kind IN ('research','notebook')),
   linked_research_id TEXT REFERENCES projects(id),
   created_at   TEXT NOT NULL,
@@ -58,6 +59,9 @@ CREATE TABLE IF NOT EXISTS extractions (
   extracted_fact TEXT NOT NULL,
   verbatim_quote TEXT NOT NULL,
   quote_locator TEXT,
+  document_id  TEXT REFERENCES documents(id),
+  quote_start  INTEGER,
+  quote_end    INTEGER,
   created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_extractions_source ON extractions(source_id);
@@ -76,6 +80,9 @@ CREATE TABLE IF NOT EXISTS claim_source_links (
   claim_id     TEXT NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
   source_id    TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   quote_span   TEXT NOT NULL,
+  document_id  TEXT REFERENCES documents(id),
+  quote_start  INTEGER,
+  quote_end    INTEGER,
   support_type TEXT NOT NULL DEFAULT 'supports'
     CHECK (support_type IN ('supports','contrasts','mentions')),
   verification_status TEXT NOT NULL DEFAULT 'pending'
@@ -194,6 +201,8 @@ CREATE TABLE IF NOT EXISTS screening_candidates (
   abstract        TEXT,
   cited_by_count  INTEGER,
   is_open_access  INTEGER,
+  is_retracted    INTEGER NOT NULL DEFAULT 0,
+  retraction_note TEXT,
   found_via_json  TEXT NOT NULL DEFAULT '[]',
   query           TEXT,
   search_log_id   TEXT REFERENCES search_log(id),
@@ -307,6 +316,15 @@ CREATE TABLE IF NOT EXISTS sub_questions (
 );
 CREATE INDEX IF NOT EXISTS idx_subq_project ON sub_questions(project_id);
 
+-- v23: Eine Quelle kann mehrere Teilfragen abdecken (Many-to-Many).
+CREATE TABLE IF NOT EXISTS source_sub_questions (
+  source_id       TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  sub_question_id TEXT NOT NULL REFERENCES sub_questions(id) ON DELETE CASCADE,
+  created_at      TEXT NOT NULL,
+  PRIMARY KEY (source_id, sub_question_id)
+);
+CREATE INDEX IF NOT EXISTS idx_source_subq_sq ON source_sub_questions(sub_question_id);
+
 -- Runden dienen der Sättigungsmessung: bringt eine Runde kaum neue belegte
 -- Quellen, ist die Recherche "dry" und die Schleife bricht ab.
 CREATE TABLE IF NOT EXISTS research_rounds (
@@ -348,7 +366,9 @@ CREATE TABLE IF NOT EXISTS documents (
   -- v11: Seed-Korpus (Upload) vs. Discovery (Netz). Uploads starten als 'used' und zählen nicht ins Pending-Gate.
   origin       TEXT NOT NULL DEFAULT 'fetched' CHECK (origin IN ('fetched','upload','youtube')),
   filename     TEXT,
+  external_path TEXT,
   page_starts_json TEXT,
+  page_labels_json TEXT,
   -- v16: Paywall/Zugang — Stub bleibt status=open (Gate zählt mit). Text kommt vom Menschen.
   capture_reason TEXT,
   -- v18: work = zitiertes Dokument; landing/imprint/about = Trägerkontext (zählen nicht ins Pending-Gate).
@@ -715,6 +735,32 @@ function migrate(db: DB): void {
       addColumnIfMissing(db, 'sources', 'edition', 'TEXT')
       addColumnIfMissing(db, 'sources', 'editors_json', 'TEXT')
       addColumnIfMissing(db, 'sources', 'booktitle', 'TEXT')
+      // v22: Penwright-Verknüpfung + externer PDF-Pfad ohne Duplikatkopie.
+      addColumnIfMissing(db, 'projects', 'penwright_dir', 'TEXT')
+      addColumnIfMissing(db, 'documents', 'external_path', 'TEXT')
+      // v23: Offset-Provenienz für Extractions & Claim-Links, n:m Quelle↔Teilfrage, PDF-Page-Labels.
+      addColumnIfMissing(db, 'extractions', 'document_id', 'TEXT REFERENCES documents(id)')
+      addColumnIfMissing(db, 'extractions', 'quote_start', 'INTEGER')
+      addColumnIfMissing(db, 'extractions', 'quote_end', 'INTEGER')
+      addColumnIfMissing(db, 'claim_source_links', 'document_id', 'TEXT REFERENCES documents(id)')
+      addColumnIfMissing(db, 'claim_source_links', 'quote_start', 'INTEGER')
+      addColumnIfMissing(db, 'claim_source_links', 'quote_end', 'INTEGER')
+      addColumnIfMissing(db, 'documents', 'page_labels_json', 'TEXT')
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_source_subq_sq ON source_sub_questions(sub_question_id)`)
+      db.exec(
+        `INSERT OR IGNORE INTO source_sub_questions (source_id, sub_question_id, created_at)
+         SELECT id, sub_question_id, created_at FROM sources
+         WHERE sub_question_id IS NOT NULL AND sub_question_id != ''`
+      )
+      // v24: Retraction-Guard + methodische Studien-Metadaten.
+      addColumnIfMissing(db, 'sources', 'study_design', 'TEXT')
+      addColumnIfMissing(db, 'sources', 'sample_size', 'INTEGER')
+      addColumnIfMissing(db, 'sources', 'sample_description', 'TEXT')
+      addColumnIfMissing(db, 'sources', 'peer_reviewed', 'TEXT')
+      addColumnIfMissing(db, 'sources', 'is_retracted', 'INTEGER NOT NULL DEFAULT 0')
+      addColumnIfMissing(db, 'sources', 'retraction_note', 'TEXT')
+      addColumnIfMissing(db, 'screening_candidates', 'is_retracted', 'INTEGER NOT NULL DEFAULT 0')
+      addColumnIfMissing(db, 'screening_candidates', 'retraction_note', 'TEXT')
       // FTS5 mit external content: Wurde der Index je neu angelegt (oder lief er aus dem
       // Tritt), zerstört der erste UPDATE-Trigger die Datei mit "database disk image is
       // malformed", weil er eine nicht indizierte Zeile löschen will. Ein Rebuild nach

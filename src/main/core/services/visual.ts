@@ -1,16 +1,17 @@
 import { createHash } from 'crypto'
 import { z } from 'zod'
 import type { Repo } from '../repo'
-import type {
-  Mark,
-  MarkEntityType,
-  ProjectState,
-  VisualGraph,
-  VisualLayoutKind,
-  VisualNodeKind,
-  VisualRelation,
-  VisualScope,
-  VisualVersion,
+import {
+  sourceSubQuestionIds,
+  type Mark,
+  type MarkEntityType,
+  type ProjectState,
+  type VisualGraph,
+  type VisualLayoutKind,
+  type VisualNodeKind,
+  type VisualRelation,
+  type VisualScope,
+  type VisualVersion,
 } from '../../../shared/types'
 import { ServiceError } from './research'
 
@@ -189,7 +190,7 @@ export function buildVisualGraph(
   for (const sq of state.subQuestions) {
     const stillUsed =
       scope === 'all' ||
-      sources.some((s) => s.sub_question_id === sq.id) ||
+      sources.some((s) => sourceSubQuestionIds(s).includes(sq.id)) ||
       [...placementByEntity.values()].some((p) => p.cluster_key === sq.id)
     if (stillUsed) clusterMeta.set(sq.id, { label: sq.question, unverified: false })
   }
@@ -227,7 +228,7 @@ export function buildVisualGraph(
       const colH: number[] = Array(cols).fill(PAD + SQ_H + GAP_Y)
       keys.forEach((key, i) => {
         const sq = sqById.get(key)
-        if (sq && (scope === 'all' || sources.some((s) => clusterOf('source', s.id, s.sub_question_id) === key))) {
+        if (sq && (scope === 'all' || sources.some((s) => clusterOf('source', s.id, s.sub_question_id) === key || sourceSubQuestionIds(s).includes(key)))) {
           addNode({
             kind: 'sub_question',
             entity_id: sq.id,
@@ -251,9 +252,10 @@ export function buildVisualGraph(
           pos_y: y,
         })
         colH[i] = y + NODE_H + GAP_Y
-        const sqId = s.sub_question_id
-        if (sqId && index.has(nodeKey('sub_question', sqId))) {
-          addEdge(nodeKey('source', s.id), nodeKey('sub_question', sqId), 'part_of')
+        for (const sqId of sourceSubQuestionIds(s)) {
+          if (index.has(nodeKey('sub_question', sqId))) {
+            addEdge(nodeKey('source', s.id), nodeKey('sub_question', sqId), 'part_of')
+          }
         }
       }
       const claimY = Math.max(PAD + 160, ...colH) + 24
@@ -303,7 +305,7 @@ export function buildVisualGraph(
       }
       const topY = PAD + (state.subQuestions.length > 0 ? SQ_H + GAP_Y : 0)
       state.subQuestions.forEach((sq, i) => {
-        if (scope === 'marked' && !sources.some((s) => s.sub_question_id === sq.id)) return
+        if (scope === 'marked' && !sources.some((s) => sourceSubQuestionIds(s).includes(sq.id))) return
         addNode({
           kind: 'sub_question',
           entity_id: sq.id,
@@ -337,8 +339,10 @@ export function buildVisualGraph(
         })
       })
       for (const s of sources) {
-        if (s.sub_question_id && index.has(nodeKey('sub_question', s.sub_question_id))) {
-          addEdge(nodeKey('source', s.id), nodeKey('sub_question', s.sub_question_id), 'part_of')
+        for (const sqId of sourceSubQuestionIds(s)) {
+          if (index.has(nodeKey('sub_question', sqId))) {
+            addEdge(nodeKey('source', s.id), nodeKey('sub_question', sqId), 'part_of')
+          }
         }
       }
       for (const l of links) {

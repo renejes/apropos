@@ -3,8 +3,9 @@ import type { ProjectState } from '../../../shared/types'
 import { Button } from '../components/ui'
 
 export type WritingScopeInput = { visual_version_id?: string; scope?: 'marked' }
-type ExportKind = 'provenance' | 'easy-writing' | 'bibtex'
+type ExportKind = 'penwright' | 'provenance' | 'easy-writing' | 'bibtex'
 type EasyWritingDest = 'remembered' | 'new-blog' | 'new-paper' | 'existing'
+type PenwrightDest = 'remembered' | 'pick'
 
 export function writingScopeFromState(state: ProjectState, visualVersionId?: string): WritingScopeInput | null {
   if (visualVersionId) return { visual_version_id: visualVersionId }
@@ -26,10 +27,12 @@ export default function ExportDialog({
   onDone: (msg: string) => void
 }) {
   const remembered = state.project.easy_writing_dir
+  const rememberedPenwright = state.project.penwright_dir ?? null
   const scope = writingScopeFromState(state, visualVersionId)
   const signedCount = state.sources.filter((s) => s.review_status === 'human_signed').length
-  const [kind, setKind] = useState<ExportKind>('provenance')
+  const [kind, setKind] = useState<ExportKind>(rememberedPenwright ? 'penwright' : 'provenance')
   const [dest, setDest] = useState<EasyWritingDest>(remembered ? 'remembered' : 'new-blog')
+  const [pwDest, setPwDest] = useState<PenwrightDest>(rememberedPenwright ? 'remembered' : 'pick')
   const [busy, setBusy] = useState(false)
   const bibEmpty = kind === 'bibtex' && signedCount === 0
 
@@ -116,8 +119,35 @@ export default function ExportDialog({
     }
   }
 
+  const runPenwright = async () => {
+    setBusy(true)
+    try {
+      let targetDir = rememberedPenwright ?? undefined
+      if (pwDest === 'pick' || !targetDir) {
+        const picked = await window.api.pickDirectory('Penwright-Projektordner wählen (mit main.typ)')
+        if (!picked) return
+        targetDir = picked
+      }
+      const res = await window.api.syncPenwright({
+        project_id: state.project.id,
+        out_dir: targetDir,
+      })
+      onDone(
+        `Penwright synchronisiert (${res.signed_count} Quelle${res.signed_count === 1 ? '' : 'n'}, ${res.with_pdf_count} mit verlinkter PDF): ${res.dir}`
+      )
+      onClose()
+    } catch (err) {
+      onDone(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const submit = async () => {
     switch (kind) {
+      case 'penwright':
+        await runPenwright()
+        return
       case 'provenance': {
         setBusy(true)
         try {
@@ -166,6 +196,10 @@ export default function ExportDialog({
         <fieldset className="mt-4">
           <legend className="mb-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Format</legend>
           <label className="flex items-center gap-2 text-sm">
+            <input type="radio" name="export-kind" checked={kind === 'penwright'} onChange={() => setKind('penwright')} />
+            Penwright — Bibliografie &amp; Research-Dossier
+          </label>
+          <label className="mt-1 flex items-center gap-2 text-sm">
             <input type="radio" name="export-kind" checked={kind === 'provenance'} onChange={() => setKind('provenance')} />
             Provenienz-Markdown
           </label>
@@ -178,6 +212,39 @@ export default function ExportDialog({
             BibTeX — übernommene Quellen
           </label>
         </fieldset>
+
+        {kind === 'penwright' && (
+          <fieldset className="mt-4">
+            <legend className="mb-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Penwright-Projekt</legend>
+            <p className="mb-2 text-sm leading-relaxed text-muted">
+              Aktualisiert <code className="font-mono text-xs">references.bib</code> (inkl. verlinkter PDFs ohne Kopie) und{' '}
+              <code className="font-mono text-xs">apropos-dossier.md</code>. Jedes weitere „Übernehmen“ synchronisiert automatisch live nach Penwright.
+            </p>
+            {rememberedPenwright && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="pw-dest"
+                  checked={pwDest === 'remembered'}
+                  onChange={() => setPwDest('remembered')}
+                />
+                <span>
+                  Verknüpftes Projekt aktualisieren
+                  <span className="mt-0.5 block font-mono text-[11px] text-muted">{rememberedPenwright}</span>
+                </span>
+              </label>
+            )}
+            <label className="mt-1 flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="pw-dest"
+                checked={pwDest === 'pick'}
+                onChange={() => setPwDest('pick')}
+              />
+              {rememberedPenwright ? 'Anderen Penwright-Ordner wählen' : 'Penwright-Projektordner wählen'}
+            </label>
+          </fieldset>
+        )}
 
         {kind === 'easy-writing' && (
           <fieldset className="mt-4">

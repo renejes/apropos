@@ -1,7 +1,22 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { formatCreatorDisplay } from '../../../../shared/authors'
 import type { DeskFolder, DeskPile, DeskSurface } from '../../../../shared/desk'
 import { buildAgentDeskFolders, buildHumanDeskFolders, findDeskFolder } from '../../../../shared/desk'
-import type { BibEntryType, BiblioSuggestion, FetchedDocument, ProjectState, Source } from '../../../../shared/types'
+import { resolveCitedPage } from '../../../../shared/page-offset'
+import {
+  PEER_REVIEW_LABELS,
+  PEER_REVIEW_STATUSES,
+  STUDY_DESIGNS,
+  STUDY_DESIGN_LABELS,
+  sourceSubQuestionIds,
+  type BibEntryType,
+  type BiblioSuggestion,
+  type FetchedDocument,
+  type PeerReviewStatus,
+  type ProjectState,
+  type Source,
+  type StudyDesign,
+} from '../../../../shared/types'
 import { Badge, Button, EmptyState, Icon, quoteBadge, statusBadge } from '../../components/ui'
 import DocumentReader from '../DocumentReader'
 
@@ -86,7 +101,7 @@ function pendingBiblio(state: ProjectState, sourceId: string | undefined): Bibli
 
 function authorsLine(authors: string[] | null | undefined): string | null {
   if (!authors?.length) return null
-  return authors.join(', ')
+  return authors.map((a) => formatCreatorDisplay(a)).join(', ')
 }
 
 function sourceAuthors(source: Source): string | null {
@@ -208,6 +223,29 @@ export default function DeskTab({
               RIS
             </Button>
             <Button
+              title="Übernommene Quellen und Dossier direkt ins verknüpfte Penwright-Projekt synchronisieren"
+              onClick={async () => {
+                setZoteroNote(null)
+                try {
+                  let dir = state.project.penwright_dir ?? undefined
+                  if (!dir) {
+                    const picked = await window.api.pickDirectory('Penwright-Projektordner wählen')
+                    if (!picked) return
+                    dir = picked
+                  }
+                  const res = await window.api.syncPenwright({ project_id: state.project.id, out_dir: dir })
+                  setZoteroNote(
+                    `Penwright synchronisiert (${res.signed_count} Quelle${res.signed_count === 1 ? '' : 'n'}, ${res.with_pdf_count} PDFs verlinkt) → ${res.dir}`
+                  )
+                  onReload()
+                } catch (err) {
+                  setZoteroNote(err instanceof Error ? err.message : String(err))
+                }
+              }}
+            >
+              {state.project.penwright_dir ? 'Penwright-Sync' : 'Penwright verknüpfen'}
+            </Button>
+            <Button
               title="Übernommene Quellen in die lokale Zotero-Bibliothek"
               onClick={() => {
                 setZoteroNote(null)
@@ -250,6 +288,17 @@ export default function DeskTab({
                 <div className="mb-2 flex items-start justify-between gap-2">
                   <Icon name={pileIcon(folder.pile)} className="!text-[22px] text-muted" />
                   <div className="flex flex-wrap justify-end gap-1">
+                    {(folder.source?.is_retracted === 1 || folder.candidate?.is_retracted) && (
+                      <Badge tone="red" icon="warning">
+                        ZURÜCKGEZOGEN
+                      </Badge>
+                    )}
+                    {folder.source?.study_design && (
+                      <Badge tone="sky">{STUDY_DESIGN_LABELS[folder.source.study_design]}</Badge>
+                    )}
+                    {folder.source?.sample_size != null && (
+                      <Badge tone="slate">N={folder.source.sample_size.toLocaleString('de-DE')}</Badge>
+                    )}
                     {surface === 'agent' && (
                       <Badge tone="slate">{folder.documentId ? 'gelesen' : 'Treffer'}</Badge>
                     )}
@@ -358,12 +407,30 @@ function FolderOpen({
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[min(380px,42%)] shrink-0 flex-col overflow-y-auto border-r border-hairline p-4">
           <div className="mb-3 flex flex-wrap gap-1.5">
+            {(source?.is_retracted === 1 || candidate?.is_retracted) && (
+              <Badge tone="red" icon="warning">
+                ZURÜCKGEZOGEN
+              </Badge>
+            )}
             {source && statusBadge(source.review_status)}
             {source && quoteBadge(source.quote_verified, source.quote_match_score)}
+            {source?.study_design && <Badge tone="sky">{STUDY_DESIGN_LABELS[source.study_design]}</Badge>}
+            {source?.peer_reviewed && <Badge tone="slate">{PEER_REVIEW_LABELS[source.peer_reviewed]}</Badge>}
+            {source?.sample_size != null && <Badge tone="slate">N = {source.sample_size.toLocaleString('de-DE')}</Badge>}
             {watchOnly && <Badge tone="slate">{folder.documentId ? 'gelesen' : 'Treffer'}</Badge>}
             {folder.year && <Badge tone="slate">{folder.year}</Badge>}
             {suggestion && <Badge tone="sky">DOI-Vorschlag</Badge>}
           </div>
+          {(source?.is_retracted === 1 || candidate?.is_retracted) && (
+            <div className="mb-3 border border-bad bg-bad-bg p-3 text-xs text-bad">
+              <div className="font-semibold">WARNUNG: Zurückgezogene Publikation (Retracted)</div>
+              <p className="mt-1">
+                {source?.retraction_note ??
+                  candidate?.retraction_note ??
+                  'Diese Arbeit wurde vom Verlag/Autor offiziell widerrufen und darf in wissenschaftlichen Arbeiten nicht als gültiger Beleg zitiert werden.'}
+              </p>
+            </div>
+          )}
           <Field label="Woher">
             <a href={source?.url ?? candidate?.url ?? folder.origin} target="_blank" rel="noreferrer" className="break-all underline decoration-dotted">
               {source?.url ?? candidate?.url ?? folder.origin}
@@ -391,9 +458,40 @@ function FolderOpen({
                 )}
               </Field>
               {sourceAuthors(source) && <Field label="Autor:innen">{sourceAuthors(source)}</Field>}
+              {state.subQuestions.filter((sq) => sq.status !== 'dropped').length > 0 && (
+                <Field label="Teilfragen">
+                  <div className="space-y-1">
+                    {state.subQuestions
+                      .filter((sq) => sq.status !== 'dropped')
+                      .map((sq) => {
+                        const current = sourceSubQuestionIds(source)
+                        const checked = current.includes(sq.id)
+                        return (
+                          <label key={sq.id} className="flex items-start gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              disabled={watchOnly}
+                              checked={checked}
+                              onChange={async (e) => {
+                                const next = e.target.checked
+                                  ? [...current, sq.id]
+                                  : current.filter((id) => id !== sq.id)
+                                await window.api.assignSource(source.id, next)
+                                onReload()
+                              }}
+                            />
+                            <span>{sq.question}</span>
+                          </label>
+                        )
+                      })}
+                  </div>
+                </Field>
+              )}
               {!watchOnly && (
                 <ImprintForm
                   source={source}
+                  docMeta={meta}
                   onSaved={onReload}
                 />
               )}
@@ -409,6 +507,20 @@ function FolderOpen({
               {source.verbatim_quote && (
                 <Field label="Beleg">
                   <blockquote className="border-l-4 border-line bg-wash p-3 text-[13px] italic">„{source.verbatim_quote}“</blockquote>
+                </Field>
+              )}
+              {state.extractions.filter((e) => e.source_id === source.id).length > 0 && (
+                <Field label="Weitere Extraktionen">
+                  <ul className="space-y-2">
+                    {state.extractions
+                      .filter((e) => e.source_id === source.id)
+                      .map((ex) => (
+                        <li key={ex.id} className="border border-hairline bg-wash p-2 text-xs">
+                          <div className="font-medium text-fg">{ex.extracted_fact}</div>
+                          <div className="mt-1 italic text-muted">„{ex.verbatim_quote}“</div>
+                        </li>
+                      ))}
+                  </ul>
                 </Field>
               )}
             </>
@@ -490,7 +602,8 @@ function FolderOpen({
                       variant="primary"
                       icon="verified"
                       onClick={() => void sign('human_signed')}
-                      disabled={busy || source.review_status === 'human_signed'}
+                      disabled={busy || source.review_status === 'human_signed' || source.is_retracted === 1}
+                      title={source.is_retracted === 1 ? 'Zurückgezogene Publikationen können nicht übernommen werden' : undefined}
                     >
                       Übernehmen
                     </Button>
@@ -561,7 +674,15 @@ function splitLines(raw: string): string[] {
     .filter(Boolean)
 }
 
-function ImprintForm({ source, onSaved }: { source: Source; onSaved: () => void }) {
+function ImprintForm({
+  source,
+  docMeta,
+  onSaved,
+}: {
+  source: Source
+  docMeta: Omit<FetchedDocument, 'text'> | null
+  onSaved: () => void
+}) {
   const [entryType, setEntryType] = useState(source.entry_type ?? '')
   const [authors, setAuthors] = useState(jsonLines(source.authors_json))
   const [year, setYear] = useState(source.year ? String(source.year) : '')
@@ -570,10 +691,15 @@ function ImprintForm({ source, onSaved }: { source: Source; onSaved: () => void 
   const [volume, setVolume] = useState(source.volume ?? '')
   const [issue, setIssue] = useState(source.issue ?? '')
   const [pages, setPages] = useState(source.pages ?? '')
+  const [quoteLocator, setQuoteLocator] = useState(source.quote_locator ?? '')
   const [publisher, setPublisher] = useState(source.publisher ?? '')
   const [place, setPlace] = useState(source.place ?? '')
   const [edition, setEdition] = useState(source.edition ?? '')
   const [editors, setEditors] = useState(jsonLines(source.editors_json))
+  const [studyDesign, setStudyDesign] = useState(source.study_design ?? '')
+  const [peerReviewed, setPeerReviewed] = useState(source.peer_reviewed ?? '')
+  const [sampleSize, setSampleSize] = useState(source.sample_size != null ? String(source.sample_size) : '')
+  const [sampleDescription, setSampleDescription] = useState(source.sample_description ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -586,12 +712,30 @@ function ImprintForm({ source, onSaved }: { source: Source; onSaved: () => void 
     setVolume(source.volume ?? '')
     setIssue(source.issue ?? '')
     setPages(source.pages ?? '')
+    setQuoteLocator(source.quote_locator ?? '')
     setPublisher(source.publisher ?? '')
     setPlace(source.place ?? '')
     setEdition(source.edition ?? '')
     setEditors(jsonLines(source.editors_json))
+    setStudyDesign(source.study_design ?? '')
+    setPeerReviewed(source.peer_reviewed ?? '')
+    setSampleSize(source.sample_size != null ? String(source.sample_size) : '')
+    setSampleDescription(source.sample_description ?? '')
     setError(null)
   }, [source])
+
+  const resolvedPage = useMemo(
+    () =>
+      resolveCitedPage({
+        quoteLocator: quoteLocator.trim() || null,
+        quoteStart: source.quote_start,
+        quoteEnd: source.quote_end,
+        pageStarts: docMeta?.page_starts ?? null,
+        pageLabels: docMeta?.page_labels ?? null,
+        workPages: pages.trim() || null,
+      }),
+    [quoteLocator, source.quote_start, source.quote_end, docMeta?.page_starts, docMeta?.page_labels, pages]
+  )
 
   const save = async () => {
     setBusy(true)
@@ -599,6 +743,12 @@ function ImprintForm({ source, onSaved }: { source: Source; onSaved: () => void 
     const yearNum = year.trim() ? Number(year.trim()) : null
     if (year.trim() && !Number.isInteger(yearNum)) {
       setError('Jahr als Zahl, oder leer lassen.')
+      setBusy(false)
+      return
+    }
+    const sampleNum = sampleSize.trim() ? Number(sampleSize.trim()) : null
+    if (sampleSize.trim() && (!Number.isInteger(sampleNum) || sampleNum! < 1)) {
+      setError('Stichprobe N als positive ganze Zahl, oder leer lassen.')
       setBusy(false)
       return
     }
@@ -617,6 +767,11 @@ function ImprintForm({ source, onSaved }: { source: Source; onSaved: () => void 
         edition: edition.trim() || null,
         editors: splitLines(editors),
         booktitle: booktitle.trim() || null,
+        quote_locator: quoteLocator.trim() || null,
+        study_design: studyDesign === '' ? null : (studyDesign as StudyDesign),
+        peer_reviewed: peerReviewed === '' ? null : (peerReviewed as PeerReviewStatus),
+        sample_size: sampleNum,
+        sample_description: sampleDescription.trim() || null,
       })
       onSaved()
     } catch (err) {
@@ -673,8 +828,25 @@ function ImprintForm({ source, onSaved }: { source: Source; onSaved: () => void 
         <input className="field mt-1 w-full text-sm" value={booktitle} onChange={(e) => setBooktitle(e.target.value)} />
       </label>
       <label className="mb-2 block text-xs text-muted">
-        Seiten des Werks, z. B. 12-18
+        Seiten des Werks, z. B. 412-429
         <input className="field mt-1 w-full text-sm" value={pages} onChange={(e) => setPages(e.target.value)} />
+      </label>
+      <label className="mb-2 block text-xs text-muted">
+        Fundstelle des Zitats (gedruckte Seite, z. B. S. 414)
+        <input className="field mt-1 w-full text-sm" value={quoteLocator} placeholder="leer = automatisch aus Werkseiten / PDF-Labels" onChange={(e) => setQuoteLocator(e.target.value)} />
+        {resolvedPage.basis === 'work_pages_exact' && !quoteLocator.trim() && resolvedPage.citedPage && (
+          <span className="mt-1 block text-[11px] text-ok">
+            Automatisch aus Werkumfang berechnet: S. {resolvedPage.citedPage} (PDF-Blatt {resolvedPage.pdfPage})
+          </span>
+        )}
+        {resolvedPage.basis === 'page_labels' && !quoteLocator.trim() && resolvedPage.citedPage && (
+          <span className="mt-1 block text-[11px] text-ok">
+            Aus PDF-Seitenlabel gelesen: S. {resolvedPage.citedPage} (PDF-Blatt {resolvedPage.pdfPage})
+          </span>
+        )}
+        {resolvedPage.basis === 'unverified_pdf_page' && resolvedPage.hint && (
+          <span className="mt-1 block text-[11px] text-warn">{resolvedPage.hint}</span>
+        )}
       </label>
       <div className="mb-2 grid grid-cols-2 gap-2">
         <label className="text-xs text-muted">
@@ -690,6 +862,48 @@ function ImprintForm({ source, onSaved }: { source: Source; onSaved: () => void 
         Herausgeber:innen, eine Zeile je Name
         <textarea className="field mt-1 w-full text-sm" rows={2} value={editors} onChange={(e) => setEditors(e.target.value)} />
       </label>
+      <div className="mt-3 mb-2 border-t border-hairline pt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">
+        Methodik &amp; Evidenzstärke
+      </div>
+      <div className="mb-2 grid grid-cols-2 gap-2">
+        <label className="text-xs text-muted">
+          Studiendesign
+          <select className="field mt-1 w-full text-sm" value={studyDesign} onChange={(e) => setStudyDesign(e.target.value)}>
+            <option value="">offen</option>
+            {STUDY_DESIGNS.map((d) => (
+              <option key={d} value={d}>
+                {STUDY_DESIGN_LABELS[d]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs text-muted">
+          Peer-Review
+          <select className="field mt-1 w-full text-sm" value={peerReviewed} onChange={(e) => setPeerReviewed(e.target.value)}>
+            <option value="">offen</option>
+            {PEER_REVIEW_STATUSES.map((p) => (
+              <option key={p} value={p}>
+                {PEER_REVIEW_LABELS[p]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="mb-2 grid grid-cols-[6rem_1fr] gap-2">
+        <label className="text-xs text-muted">
+          Stichprobe N
+          <input className="field mt-1 w-full text-sm" placeholder="z. B. 320" value={sampleSize} onChange={(e) => setSampleSize(e.target.value)} />
+        </label>
+        <label className="text-xs text-muted">
+          Stichproben-Details
+          <input
+            className="field mt-1 w-full text-sm"
+            placeholder="z. B. Studierende, 3 Messzeitpunkte"
+            value={sampleDescription}
+            onChange={(e) => setSampleDescription(e.target.value)}
+          />
+        </label>
+      </div>
       {booktitle.trim() && entryType === 'book' && (
         <p className="mb-2 text-[12px] text-muted">Export als Beitrag in einem Sammelband.</p>
       )}

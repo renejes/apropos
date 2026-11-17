@@ -1,4 +1,4 @@
-import type { ProjectState, ReportVersion, Source } from '../../../shared/types'
+import { sourceSubQuestionIds, type ProjectState, type ReportVersion, type Source } from '../../../shared/types'
 import { APP_NAME } from '../../../shared/brand'
 import { citeMarker, rewriteCiteMarkers } from '../services/biblio'
 import { groupSearchWaves, nextActionLabel } from '../../../shared/search-waves'
@@ -198,7 +198,7 @@ export function exportProjectMarkdown(state: ProjectState, version?: ReportVersi
     for (const sq of state.subQuestions) {
       const belegt = state.sources.filter(
         (s) =>
-          s.sub_question_id === sq.id &&
+          sourceSubQuestionIds(s).includes(sq.id) &&
           s.review_status !== 'rejected' &&
           (s.quote_verified === 1 || s.review_status === 'human_signed')
       )

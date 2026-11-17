@@ -6,10 +6,13 @@ import AgentChat from './AgentChat'
 import NotebookView from './NotebookView'
 import DeskTab, { type DeskFocus } from './tabs/DeskTab'
 import PlanTab from './tabs/PlanTab'
+import ClaimsTab from './tabs/ClaimsTab'
+import MapTab from './tabs/MapTab'
+import CarriersTab from './tabs/CarriersTab'
 import ReportsTab from './tabs/ReportsTab'
 import ExportDialog from './ExportDialog'
 
-type PaneId = 'plan' | 'agent' | 'desk' | 'report'
+type PaneId = 'plan' | 'agent' | 'desk' | 'claims' | 'map' | 'carriers' | 'report'
 
 export default function ProjectView({
   projectId,
@@ -45,10 +48,16 @@ export default function ProjectView({
   }, [reload])
 
   const deskCounts = useMemo(() => {
-    if (!state) return { agentOpen: 0, humanOpen: 0 }
+    if (!state) return { agentOpen: 0, humanOpen: 0, carriersOpen: 0 }
+    const profileByCarrier = new Map(state.carrierProfiles.map((p) => [p.carrier_id, p]))
+    const carriersOpen = state.carriers.filter((c) => {
+      const p = profileByCarrier.get(c.id)
+      return !p || p.review_status === 'pending'
+    }).length
     return {
       agentOpen: buildAgentDeskFolders(state).filter((f) => f.pile === 'open').length,
       humanOpen: buildHumanDeskFolders(state).filter((f) => f.pile === 'open').length,
+      carriersOpen,
     }
   }, [state])
 
@@ -180,7 +189,7 @@ export default function ProjectView({
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <nav className="flex shrink-0 gap-0 border-b border-hairline px-4">
+          <nav className="flex shrink-0 overflow-x-auto border-b border-hairline px-4">
             <button
               type="button"
               onClick={() => setPane('plan')}
@@ -213,6 +222,36 @@ export default function ProjectView({
             </button>
             <button
               type="button"
+              onClick={() => setPane('claims')}
+              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
+                pane === 'claims' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              }`}
+            >
+              Synthese
+              {state.claims.length > 0 && <Badge tone="slate">{state.claims.length}</Badge>}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPane('map')}
+              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
+                pane === 'map' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              }`}
+            >
+              Karte
+              {state.marks.length > 0 && <Badge tone="amber">{state.marks.length}</Badge>}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPane('carriers')}
+              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
+                pane === 'carriers' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              }`}
+            >
+              Träger
+              {deskCounts.carriersOpen > 0 && <Badge tone="amber">{deskCounts.carriersOpen}</Badge>}
+            </button>
+            <button
+              type="button"
               onClick={() => setPane('report')}
               className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
                 pane === 'report' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
@@ -222,7 +261,13 @@ export default function ProjectView({
               {state.reportVersions.length > 0 && <Badge tone="slate">{state.reportVersions.length}</Badge>}
             </button>
           </nav>
-          <div className={`min-h-0 flex-1 ${pane === 'report' ? 'overflow-y-auto p-6' : 'overflow-hidden'}`}>
+          <div
+            className={`min-h-0 flex-1 ${
+              pane === 'report' || pane === 'claims' || pane === 'map' || pane === 'carriers'
+                ? 'overflow-y-auto p-6'
+                : 'overflow-hidden'
+            }`}
+          >
             {pane === 'plan' && (
               <PlanTab
                 state={state}
@@ -232,6 +277,7 @@ export default function ProjectView({
                   setDeskFocus({ sourceId })
                   setPane('desk')
                 }}
+                onOpenClaim={() => setPane('claims')}
               />
             )}
             {pane === 'agent' && (
@@ -252,6 +298,26 @@ export default function ProjectView({
                 onFocusConsumed={() => setDeskFocus(null)}
               />
             )}
+            {pane === 'claims' && (
+              <ClaimsTab
+                state={state}
+                onOpenSource={(sourceId, range) => {
+                  setDeskFocus({ sourceId, start: range?.start, end: range?.end })
+                  setPane('desk')
+                }}
+              />
+            )}
+            {pane === 'map' && (
+              <MapTab
+                state={state}
+                onReload={reload}
+                onOpenSource={(sourceId) => {
+                  setDeskFocus({ sourceId })
+                  setPane('desk')
+                }}
+              />
+            )}
+            {pane === 'carriers' && <CarriersTab state={state} onReload={reload} />}
             {pane === 'report' && <ReportsTab state={state} onReload={reload} />}
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'crypto'
 import type { DB } from './db'
 import { nowIso } from './db'
+import { buildFtsMatchQuery, extractCorpusTerms, findTextMatches } from '../../shared/corpus-search'
 import type {
   ChatMessage,
   Claim,
@@ -22,6 +23,8 @@ import type {
   Review,
   ReviewStatus,
   Source,
+  StudyDesign,
+  PeerReviewStatus,
   SupportType,
   UncertaintyFlag,
   Verdict,
@@ -157,6 +160,14 @@ export class Repo {
     this.logEvent(projectId, actor, 'project.easy_writing_dir', { dir })
   }
 
+  setPenwrightDir(projectId: string, dir: string | null, actor: string): void {
+    if (!this.getProject(projectId)) return
+    this.db
+      .prepare(`UPDATE projects SET penwright_dir = ?, updated_at = ? WHERE id = ?`)
+      .run(dir, nowIso(), projectId)
+    this.logEvent(projectId, actor, 'project.penwright_dir', { dir })
+  }
+
   setLinkedResearchId(notebookId: string, researchId: string | null, actor: string): void {
     if (!this.getProject(notebookId)) return
     this.db
@@ -220,6 +231,12 @@ export class Repo {
     this.tx(() => {
       // Optionale FKs ohne CASCADE würden das Löschen sonst mit SQLITE_CONSTRAINT abbrechen.
       this.db.prepare(`UPDATE sources SET sub_question_id = NULL, document_id = NULL WHERE project_id = ?`).run(projectId)
+      this.db
+        .prepare(`UPDATE extractions SET document_id = NULL WHERE source_id IN (SELECT id FROM sources WHERE project_id = ?)`)
+        .run(projectId)
+      this.db
+        .prepare(`UPDATE claim_source_links SET document_id = NULL WHERE claim_id IN (SELECT id FROM claims WHERE project_id = ?)`)
+        .run(projectId)
       this.db.prepare(`UPDATE report_versions SET visual_version_id = NULL WHERE project_id = ?`).run(projectId)
       this.db.prepare(`UPDATE visual_versions SET parent_version_id = NULL WHERE project_id = ?`).run(projectId)
       this.db.prepare(`UPDATE search_reflections SET sub_question_id = NULL WHERE project_id = ?`).run(projectId)
@@ -277,6 +294,7 @@ export class Repo {
     quote_locator?: string | null
     confidence?: ConfidenceLevel | null
     sub_question_id?: string | null
+    sub_question_ids?: string[]
     document_id?: string | null
     quote_start?: number | null
     quote_end?: number | null
@@ -295,72 +313,133 @@ export class Repo {
     entry_type?: BibEntryType | null
     citekey?: string | null
     source_kind?: SourceKind | null
+    study_design?: StudyDesign | null
+    sample_size?: number | null
+    sample_description?: string | null
+    peer_reviewed?: PeerReviewStatus | null
+    is_retracted?: 0 | 1
+    retraction_note?: string | null
     context_id?: string | null
     carrier_id?: string | null
     actor: string
   }): Source {
     const id = randomUUID()
-    this.db
-      .prepare(
-        `INSERT INTO sources (id, project_id, url, title, retrieval_method, accessed_at,
-           reason, extraction, contribution, verbatim_quote, quote_locator,
-           confidence, sub_question_id, document_id, quote_start, quote_end,
-           doi, authors_json, year, venue, volume, issue, pages, publisher, place, edition, editors_json, booktitle,
-           entry_type, citekey, source_kind,
-           context_id, carrier_id,
-           review_status, created_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    const createdAt = nowIso()
+    const sqIds = [
+      ...new Set(
+        [...(input.sub_question_ids ?? []), input.sub_question_id ?? '']
+          .map((s) => s.trim())
+          .filter(Boolean)
+      ),
+    ]
+    const primarySq = sqIds[0] ?? null
+    this.tx(() => {
+      this.db
+        .prepare(
+          `INSERT INTO sources (id, project_id, url, title, retrieval_method, accessed_at,
+             reason, extraction, contribution, verbatim_quote, quote_locator,
+             confidence, sub_question_id, document_id, quote_start, quote_end,
+             doi, authors_json, year, venue, volume, issue, pages, publisher, place, edition, editors_json, booktitle,
+             entry_type, citekey, source_kind,
+             study_design, sample_size, sample_description, peer_reviewed, is_retracted, retraction_note,
+             context_id, carrier_id,
+             review_status, created_at, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+        )
+        .run(
+          id,
+          input.project_id,
+          input.url,
+          input.title,
+          input.retrieval_method,
+          input.accessed_at,
+          input.reason,
+          input.extraction,
+          input.contribution,
+          input.verbatim_quote,
+          input.quote_locator ?? null,
+          input.confidence ?? null,
+          primarySq,
+          input.document_id ?? null,
+          input.quote_start ?? null,
+          input.quote_end ?? null,
+          input.doi ?? null,
+          input.authors_json ?? null,
+          input.year ?? null,
+          input.venue ?? null,
+          input.volume ?? null,
+          input.issue ?? null,
+          input.pages ?? null,
+          input.publisher ?? null,
+          input.place ?? null,
+          input.edition ?? null,
+          input.editors_json ?? null,
+          input.booktitle ?? null,
+          input.entry_type ?? null,
+          input.citekey ?? null,
+          input.source_kind ?? null,
+          input.study_design ?? null,
+          input.sample_size ?? null,
+          input.sample_description ?? null,
+          input.peer_reviewed ?? null,
+          input.is_retracted ?? 0,
+          input.retraction_note ?? null,
+          input.context_id ?? null,
+          input.carrier_id ?? null,
+          createdAt,
+          input.actor
+        )
+      const insSq = this.db.prepare(
+        `INSERT OR IGNORE INTO source_sub_questions (source_id, sub_question_id, created_at) VALUES (?, ?, ?)`
       )
-      .run(
-        id,
-        input.project_id,
-        input.url,
-        input.title,
-        input.retrieval_method,
-        input.accessed_at,
-        input.reason,
-        input.extraction,
-        input.contribution,
-        input.verbatim_quote,
-        input.quote_locator ?? null,
-        input.confidence ?? null,
-        input.sub_question_id ?? null,
-        input.document_id ?? null,
-        input.quote_start ?? null,
-        input.quote_end ?? null,
-        input.doi ?? null,
-        input.authors_json ?? null,
-        input.year ?? null,
-        input.venue ?? null,
-        input.volume ?? null,
-        input.issue ?? null,
-        input.pages ?? null,
-        input.publisher ?? null,
-        input.place ?? null,
-        input.edition ?? null,
-        input.editors_json ?? null,
-        input.booktitle ?? null,
-        input.entry_type ?? null,
-        input.citekey ?? null,
-        input.source_kind ?? null,
-        input.context_id ?? null,
-        input.carrier_id ?? null,
-        nowIso(),
-        input.actor
-      )
-    this.touchProject(input.project_id)
-    this.logEvent(input.project_id, input.actor, 'source.added', { source_id: id, url: input.url, title: input.title })
+      for (const sqId of sqIds) {
+        insSq.run(id, sqId, createdAt)
+      }
+      this.touchProject(input.project_id)
+      this.logEvent(input.project_id, input.actor, 'source.added', { source_id: id, url: input.url, title: input.title, sub_question_ids: sqIds })
+    })
     return this.getSource(id)!
   }
 
+  private hydrateSources(rows: Source[]): Source[] {
+    if (rows.length === 0) return []
+    const bySource = new Map<string, string[]>()
+    const placeholders = rows.map(() => '?').join(', ')
+    const links = this.db
+      .prepare(
+        `SELECT source_id, sub_question_id FROM source_sub_questions
+         WHERE source_id IN (${placeholders})
+         ORDER BY created_at ASC, rowid ASC`
+      )
+      .all(...rows.map((r) => r.id)) as Array<{ source_id: string; sub_question_id: string }>
+    for (const link of links) {
+      const list = bySource.get(link.source_id) ?? []
+      if (!list.includes(link.sub_question_id)) list.push(link.sub_question_id)
+      bySource.set(link.source_id, list)
+    }
+    return rows.map((row) => {
+      const list = bySource.get(row.id) ?? []
+      if (row.sub_question_id && !list.includes(row.sub_question_id)) {
+        list.unshift(row.sub_question_id)
+      }
+      return {
+        ...row,
+        sub_question_id: list[0] ?? row.sub_question_id ?? null,
+        sub_question_ids: list,
+      }
+    })
+  }
+
   getSource(id: string): Source | undefined {
-    return this.db.prepare(`SELECT * FROM sources WHERE id = ?`).get(id) as Source | undefined
+    const row = this.db.prepare(`SELECT * FROM sources WHERE id = ?`).get(id) as Source | undefined
+    return row ? this.hydrateSources([row])[0] : undefined
   }
 
   listSources(projectId: string): Source[] {
-    return this.db
+    const rows = this.db
       .prepare(`SELECT * FROM sources WHERE project_id = ? ORDER BY created_at ASC`)
       .all(projectId) as Source[]
+    return this.hydrateSources(rows)
   }
 
   /** Deterministische Check-Ergebnisse (Verifikations-Ebene 1) festhalten. */
@@ -423,6 +502,9 @@ export class Repo {
     extracted_fact: string
     verbatim_quote: string
     quote_locator?: string | null
+    document_id?: string | null
+    quote_start?: number | null
+    quote_end?: number | null
     actor: string
   }): Extraction {
     const src = this.getSource(input.source_id)
@@ -430,11 +512,28 @@ export class Repo {
     const id = randomUUID()
     this.db
       .prepare(
-        `INSERT INTO extractions (id, source_id, reasoning_freetext, extracted_fact, verbatim_quote, quote_locator, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO extractions (id, source_id, reasoning_freetext, extracted_fact, verbatim_quote, quote_locator, document_id, quote_start, quote_end, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, input.source_id, input.reasoning_freetext, input.extracted_fact, input.verbatim_quote, input.quote_locator ?? null, nowIso())
-    this.logEvent(src.project_id, input.actor, 'extraction.added', { extraction_id: id, source_id: input.source_id })
+      .run(
+        id,
+        input.source_id,
+        input.reasoning_freetext,
+        input.extracted_fact,
+        input.verbatim_quote,
+        input.quote_locator ?? null,
+        input.document_id ?? null,
+        input.quote_start ?? null,
+        input.quote_end ?? null,
+        nowIso()
+      )
+    this.logEvent(src.project_id, input.actor, 'extraction.added', {
+      extraction_id: id,
+      source_id: input.source_id,
+      document_id: input.document_id ?? null,
+      quote_start: input.quote_start ?? null,
+      quote_end: input.quote_end ?? null,
+    })
     return this.db.prepare(`SELECT * FROM extractions WHERE id = ?`).get(id) as Extraction
   }
 
@@ -470,6 +569,9 @@ export class Repo {
     claim_id: string
     source_id: string
     quote_span: string
+    document_id?: string | null
+    quote_start?: number | null
+    quote_end?: number | null
     support_type: SupportType
     confidence?: ConfidenceLevel | null
     actor: string
@@ -487,11 +589,29 @@ export class Repo {
     const id = randomUUID()
     this.db
       .prepare(
-        `INSERT INTO claim_source_links (id, claim_id, source_id, quote_span, support_type, confidence, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO claim_source_links (id, claim_id, source_id, quote_span, document_id, quote_start, quote_end, support_type, confidence, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, input.claim_id, input.source_id, input.quote_span, input.support_type, input.confidence ?? null, nowIso())
-    this.logEvent(claim.project_id, input.actor, 'claim.linked', { link_id: id, claim_id: input.claim_id, source_id: input.source_id })
+      .run(
+        id,
+        input.claim_id,
+        input.source_id,
+        input.quote_span,
+        input.document_id ?? null,
+        input.quote_start ?? null,
+        input.quote_end ?? null,
+        input.support_type,
+        input.confidence ?? null,
+        nowIso()
+      )
+    this.logEvent(claim.project_id, input.actor, 'claim.linked', {
+      link_id: id,
+      claim_id: input.claim_id,
+      source_id: input.source_id,
+      document_id: input.document_id ?? null,
+      quote_start: input.quote_start ?? null,
+      quote_end: input.quote_end ?? null,
+    })
     return this.db.prepare(`SELECT * FROM claim_source_links WHERE id = ?`).get(id) as ClaimSourceLink
   }
 
@@ -899,6 +1019,8 @@ export class Repo {
                abstract = COALESCE(abstract, ?),
                cited_by_count = CASE WHEN cited_by_count IS NULL OR cited_by_count < COALESCE(?, -1) THEN COALESCE(?, cited_by_count) ELSE cited_by_count END,
                is_open_access = COALESCE(is_open_access, ?),
+               is_retracted = CASE WHEN is_retracted = 1 OR ? = 1 THEN 1 ELSE 0 END,
+               retraction_note = COALESCE(retraction_note, ?),
                found_via_json = ?,
                query = COALESCE(query, ?),
                search_log_id = COALESCE(search_log_id, ?),
@@ -918,6 +1040,8 @@ export class Repo {
             hit.cited_by_count ?? null,
             hit.cited_by_count ?? null,
             hit.is_open_access == null ? null : hit.is_open_access ? 1 : 0,
+            hit.is_retracted ? 1 : 0,
+            hit.retraction_note ?? null,
             JSON.stringify(foundVia),
             meta.query,
             meta.search_log_id,
@@ -931,9 +1055,9 @@ export class Repo {
         .prepare(
           `INSERT INTO screening_candidates (
              id, project_id, doi, url, oa_url, title, authors_json, year, venue, abstract,
-             cited_by_count, is_open_access, found_via_json, query, search_log_id, status,
+             cited_by_count, is_open_access, is_retracted, retraction_note, found_via_json, query, search_log_id, status,
              created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided', ?, ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided', ?, ?)`
         )
         .run(
           id,
@@ -948,6 +1072,8 @@ export class Repo {
           hit.abstract ?? null,
           hit.cited_by_count ?? null,
           hit.is_open_access == null ? null : hit.is_open_access ? 1 : 0,
+          hit.is_retracted ? 1 : 0,
+          hit.retraction_note ?? null,
           JSON.stringify(foundVia),
           meta.query,
           meta.search_log_id,
@@ -1017,7 +1143,9 @@ export class Repo {
     actor: string
     origin?: DocumentOrigin
     filename?: string | null
+    external_path?: string | null
     page_starts?: number[] | null
+    page_labels?: string[] | null
     status?: DocumentStatus
     capture_reason?: string | null
     document_role?: DocumentRole
@@ -1027,11 +1155,12 @@ export class Repo {
     const status: DocumentStatus = input.status ?? 'open'
     const role: DocumentRole = input.document_role ?? 'work'
     const pageJson = input.page_starts && input.page_starts.length > 0 ? JSON.stringify(input.page_starts) : null
+    const labelsJson = input.page_labels && input.page_labels.length > 0 ? JSON.stringify(input.page_labels) : null
     const captureReason = input.capture_reason?.trim() ? input.capture_reason.trim() : null
     this.db
       .prepare(
-        `INSERT INTO documents (id, project_id, url, title, text, char_len, content_hash, fetched_at, fetched_by, purpose, status, origin, filename, page_starts_json, capture_reason, document_role)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO documents (id, project_id, url, title, text, char_len, content_hash, fetched_at, fetched_by, purpose, status, origin, filename, external_path, page_starts_json, page_labels_json, capture_reason, document_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1047,7 +1176,9 @@ export class Repo {
         status,
         origin,
         input.filename ?? null,
+        input.external_path ?? null,
         pageJson,
+        labelsJson,
         captureReason,
         role
       )
@@ -1076,7 +1207,7 @@ export class Repo {
   listDocuments(projectId: string): Array<Omit<FetchedDocument, 'text'>> {
     const rows = this.db
       .prepare(
-        `SELECT id, project_id, url, title, char_len, content_hash, fetched_at, fetched_by, purpose, status, origin, filename, page_starts_json, capture_reason, document_role
+        `SELECT id, project_id, url, title, char_len, content_hash, fetched_at, fetched_by, purpose, status, origin, filename, external_path, page_starts_json, page_labels_json, capture_reason, document_role
          FROM documents WHERE project_id = ? ORDER BY fetched_at ASC`
       )
       .all(projectId) as DocumentRow[]
@@ -1087,7 +1218,7 @@ export class Repo {
   listOpenDocuments(projectId: string): Array<Omit<FetchedDocument, 'text'>> {
     const rows = this.db
       .prepare(
-        `SELECT id, project_id, url, title, char_len, content_hash, fetched_at, fetched_by, purpose, status, origin, filename, page_starts_json, capture_reason, document_role
+        `SELECT id, project_id, url, title, char_len, content_hash, fetched_at, fetched_by, purpose, status, origin, filename, external_path, page_starts_json, page_labels_json, capture_reason, document_role
          FROM documents WHERE project_id = ? AND status = 'open' AND document_role = 'work' ORDER BY fetched_at ASC`
       )
       .all(projectId) as DocumentRow[]
@@ -1112,17 +1243,19 @@ export class Repo {
       content_hash: string
       filename: string | null
       page_starts: number[] | null
+      page_labels?: string[] | null
       actor: string
     }
   ): FetchedDocument | undefined {
     const existing = this.getDocument(id)
     if (!existing) return undefined
     const pageJson = input.page_starts && input.page_starts.length > 0 ? JSON.stringify(input.page_starts) : null
+    const labelsJson = input.page_labels && input.page_labels.length > 0 ? JSON.stringify(input.page_labels) : null
     this.db
       .prepare(
-        `UPDATE documents SET text = ?, char_len = ?, content_hash = ?, filename = ?, page_starts_json = ?, capture_reason = NULL WHERE id = ?`
+        `UPDATE documents SET text = ?, char_len = ?, content_hash = ?, filename = ?, page_starts_json = ?, page_labels_json = ?, capture_reason = NULL WHERE id = ?`
       )
-      .run(input.text, input.text.length, input.content_hash, input.filename, pageJson, id)
+      .run(input.text, input.text.length, input.content_hash, input.filename, pageJson, labelsJson, id)
     this.logEvent(existing.project_id, input.actor, 'document.captured', {
       document_id: id,
       url: existing.url,
@@ -1286,20 +1419,51 @@ export class Repo {
     return this.getSubQuestion(id)!
   }
 
-  /** Ordnet eine bereits erfasste Quelle einer Teilfrage zu (Lücken-Nachpflege). */
+  /** Ordnet eine bereits erfasste Quelle einer Teilfrage zu (ersetzt die Liste). */
   assignSourceToSubQuestion(sourceId: string, subQuestionId: string | null, actor: string): Source {
+    return this.setSourceSubQuestions(sourceId, subQuestionId ? [subQuestionId] : [], actor)
+  }
+
+  /** Setzt alle Teilfragen einer Quelle (Many-to-Many, Schema v23) atomar. */
+  setSourceSubQuestions(sourceId: string, subQuestionIds: string[], actor: string): Source {
     const src = this.getSource(sourceId)
     if (!src) throw new Error(`source ${sourceId} not found`)
-    if (subQuestionId) {
-      const sq = this.getSubQuestion(subQuestionId)
-      if (!sq) throw new Error(`sub_question ${subQuestionId} not found`)
+    const unique = [...new Set(subQuestionIds.map((s) => s.trim()).filter(Boolean))]
+    for (const sqId of unique) {
+      const sq = this.getSubQuestion(sqId)
+      if (!sq) throw new Error(`sub_question ${sqId} not found`)
       if (sq.project_id !== src.project_id) {
-        throw new Error(`sub_question ${subQuestionId} gehört zu Projekt ${sq.project_id}, Quelle zu ${src.project_id}`)
+        throw new Error(`sub_question ${sqId} gehört zu Projekt ${sq.project_id}, Quelle zu ${src.project_id}`)
       }
     }
-    this.db.prepare(`UPDATE sources SET sub_question_id = ? WHERE id = ?`).run(subQuestionId, sourceId)
-    this.logEvent(src.project_id, actor, 'source.assigned', { source_id: sourceId, sub_question_id: subQuestionId })
+    const primary = unique[0] ?? null
+    const at = nowIso()
+    this.tx(() => {
+      this.db.prepare(`UPDATE sources SET sub_question_id = ? WHERE id = ?`).run(primary, sourceId)
+      this.db.prepare(`DELETE FROM source_sub_questions WHERE source_id = ?`).run(sourceId)
+      const ins = this.db.prepare(
+        `INSERT OR IGNORE INTO source_sub_questions (source_id, sub_question_id, created_at) VALUES (?, ?, ?)`
+      )
+      for (const sqId of unique) {
+        ins.run(sourceId, sqId, at)
+      }
+      this.touchProject(src.project_id)
+      this.logEvent(src.project_id, actor, 'source.assigned', {
+        source_id: sourceId,
+        sub_question_id: primary,
+        sub_question_ids: unique,
+      })
+    })
     return this.getSource(sourceId)!
+  }
+
+  /** Fügt einer Quelle eine weitere Teilfrage hinzu, ohne bestehende Zuordnungen zu löschen. */
+  addSourceSubQuestion(sourceId: string, subQuestionId: string, actor: string): Source {
+    const src = this.getSource(sourceId)
+    if (!src) throw new Error(`source ${sourceId} not found`)
+    const current = src.sub_question_ids ?? (src.sub_question_id ? [src.sub_question_id] : [])
+    if (current.includes(subQuestionId)) return src
+    return this.setSourceSubQuestions(sourceId, [...current, subQuestionId], actor)
   }
 
   /**
@@ -1309,21 +1473,30 @@ export class Repo {
    *    bei PDFs/Paywalls, die maschinell nicht prüfbar sind)
    *  - und in keinem Fall abgelehnt.
    */
-  private static readonly VERIFIED_SQL = `(quote_verified = 1 OR review_status = 'human_signed') AND review_status != 'rejected'`
+  private static readonly VERIFIED_SQL = `(quote_verified = 1 OR review_status = 'human_signed') AND review_status != 'rejected' AND COALESCE(is_retracted, 0) = 0`
 
   /**
    * Belegte Quellen je Teilfrage — Grundlage der Abdeckungsrechnung.
    * COUNT(DISTINCT url): dieselbe Fundstelle mehrfach einzutragen darf `min_sources`
    * nicht erfüllen (Review-Finding — sonst misst die Schwelle Tippfleiß statt Beleglage).
+   * Eine Quelle kann mehrere unterschiedliche Teilfragen bedienen (source_sub_questions).
    */
   countVerifiedPerSubQuestion(projectId: string): Map<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT sub_question_id AS sq, COUNT(DISTINCT url) AS n FROM sources
-         WHERE project_id = ? AND sub_question_id IS NOT NULL AND ${Repo.VERIFIED_SQL}
-         GROUP BY sub_question_id`
+        `SELECT sq, COUNT(DISTINCT url) AS n FROM (
+           SELECT ssq.sub_question_id AS sq, s.url AS url
+           FROM source_sub_questions ssq
+           JOIN sources s ON s.id = ssq.source_id
+           WHERE s.project_id = @p AND ${Repo.VERIFIED_SQL}
+           UNION
+           SELECT sub_question_id AS sq, url
+           FROM sources
+           WHERE project_id = @p AND sub_question_id IS NOT NULL AND ${Repo.VERIFIED_SQL}
+         )
+         GROUP BY sq`
       )
-      .all(projectId) as Array<{ sq: string; n: number }>
+      .all({ p: projectId }) as Array<{ sq: string; n: number }>
     return new Map(rows.map((r) => [r.sq, r.n]))
   }
 
@@ -1331,11 +1504,19 @@ export class Repo {
   countAssignedPerSubQuestion(projectId: string): Map<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT sub_question_id AS sq, COUNT(DISTINCT url) AS n FROM sources
-         WHERE project_id = ? AND sub_question_id IS NOT NULL AND review_status != 'rejected'
-         GROUP BY sub_question_id`
+        `SELECT sq, COUNT(DISTINCT url) AS n FROM (
+           SELECT ssq.sub_question_id AS sq, s.url AS url
+           FROM source_sub_questions ssq
+           JOIN sources s ON s.id = ssq.source_id
+           WHERE s.project_id = @p AND review_status != 'rejected'
+           UNION
+           SELECT sub_question_id AS sq, url
+           FROM sources
+           WHERE project_id = @p AND sub_question_id IS NOT NULL AND review_status != 'rejected'
+         )
+         GROUP BY sq`
       )
-      .all(projectId) as Array<{ sq: string; n: number }>
+      .all({ p: projectId }) as Array<{ sq: string; n: number }>
     return new Map(rows.map((r) => [r.sq, r.n]))
   }
 
@@ -1704,6 +1885,9 @@ export class Repo {
       entry_type?: BibEntryType | null
       citekey?: string | null
       source_kind?: SourceKind | null
+      peer_reviewed?: PeerReviewStatus | null
+      is_retracted?: 0 | 1
+      retraction_note?: string | null
     }
   ): Source {
     const src = this.getSource(sourceId)
@@ -1725,7 +1909,10 @@ export class Repo {
            booktitle = COALESCE(?, booktitle),
            entry_type = COALESCE(?, entry_type),
            citekey = COALESCE(?, citekey),
-           source_kind = COALESCE(?, source_kind)
+           source_kind = COALESCE(?, source_kind),
+           peer_reviewed = COALESCE(?, peer_reviewed),
+           is_retracted = CASE WHEN is_retracted = 1 OR ? = 1 THEN 1 ELSE is_retracted END,
+           retraction_note = COALESCE(?, retraction_note)
          WHERE id = ?`
       )
       .run(
@@ -1744,6 +1931,9 @@ export class Repo {
         patch.entry_type ?? null,
         patch.citekey ?? null,
         patch.source_kind ?? null,
+        patch.peer_reviewed ?? null,
+        patch.is_retracted ?? 0,
+        patch.retraction_note ?? null,
         sourceId
       )
     return this.getSource(sourceId)!
@@ -1765,11 +1955,22 @@ export class Repo {
       editors_json: string | null
       booktitle: string | null
       entry_type: BibEntryType | null
+      quote_locator?: string | null
+      study_design?: StudyDesign | null
+      sample_size?: number | null
+      sample_description?: string | null
+      peer_reviewed?: PeerReviewStatus | null
     },
     actor: string
   ): Source {
     const src = this.getSource(sourceId)
     if (!src) throw new Error(`source ${sourceId} not found`)
+    const hasQuoteLocator = patch.quote_locator !== undefined
+    const hasMethodology =
+      patch.study_design !== undefined ||
+      patch.sample_size !== undefined ||
+      patch.sample_description !== undefined ||
+      patch.peer_reviewed !== undefined
     this.db
       .prepare(
         `UPDATE sources SET
@@ -1784,7 +1985,12 @@ export class Repo {
            edition = ?,
            editors_json = ?,
            booktitle = ?,
-           entry_type = ?
+           entry_type = ?,
+           quote_locator = CASE WHEN ? = 1 THEN ? ELSE quote_locator END,
+           study_design = CASE WHEN ? = 1 THEN ? ELSE study_design END,
+           sample_size = CASE WHEN ? = 1 THEN ? ELSE sample_size END,
+           sample_description = CASE WHEN ? = 1 THEN ? ELSE sample_description END,
+           peer_reviewed = CASE WHEN ? = 1 THEN ? ELSE peer_reviewed END
          WHERE id = ?`
       )
       .run(
@@ -1800,6 +2006,16 @@ export class Repo {
         patch.editors_json,
         patch.booktitle,
         patch.entry_type,
+        hasQuoteLocator ? 1 : 0,
+        patch.quote_locator ?? null,
+        hasMethodology ? 1 : 0,
+        patch.study_design ?? null,
+        hasMethodology ? 1 : 0,
+        patch.sample_size ?? null,
+        hasMethodology ? 1 : 0,
+        patch.sample_description ?? null,
+        hasMethodology ? 1 : 0,
+        patch.peer_reviewed ?? null,
         sourceId
       )
     this.logEvent(src.project_id, actor, 'source.imprint', { source_id: sourceId })
@@ -2310,57 +2526,64 @@ export class Repo {
   }
 
   searchSources(projectId: string, query: string): Source[] {
-    if (!query.trim()) return []
-    return this.db
+    const fts = buildFtsMatchQuery(query, 'AND')
+    if (!fts) return []
+    const rows = this.db
       .prepare(
         `SELECT s.* FROM sources_fts f JOIN sources s ON s.rowid = f.rowid
          WHERE sources_fts MATCH ? AND s.project_id = ? LIMIT 50`
       )
-      .all(ftsQuery(query), projectId) as Source[]
+      .all(fts, projectId) as Source[]
+    return this.hydrateSources(rows)
   }
 
   /** Volltextsuche im Korpus. Liefert Treffer mit Zeichenpositionen, kein Zitat-Abschreiben. */
   searchDocuments(projectId: string, query: string): DocumentSearchHit[] {
     const q = query.trim()
-    if (!q) return []
-    let rows: Array<{
+    const andQuery = buildFtsMatchQuery(q, 'AND')
+    if (!andQuery) return []
+    type DocSearchRow = {
       id: string
       title: string | null
       url: string
       origin: string | null
       char_len: number
       text: string
-    }> = []
+    }
+    const stmt = this.db.prepare(
+      `SELECT d.id, d.title, d.url, d.origin, d.char_len, d.text
+       FROM documents_fts f JOIN documents d ON d.rowid = f.rowid
+       WHERE documents_fts MATCH ? AND d.project_id = ? AND d.status != 'excluded'
+       LIMIT 20`
+    )
+    let rows: DocSearchRow[] = []
     try {
-      rows = this.db
-        .prepare(
-          `SELECT d.id, d.title, d.url, d.origin, d.char_len, d.text
-           FROM documents_fts f JOIN documents d ON d.rowid = f.rowid
-           WHERE documents_fts MATCH ? AND d.project_id = ? AND d.status != 'excluded'
-           LIMIT 20`
-        )
-        .all(ftsQuery(q), projectId) as typeof rows
+      rows = stmt.all(andQuery, projectId) as DocSearchRow[]
+      // Bei >= 3 Suchbegriffen auch Dokumente mit Teil-Übereinstimmung (mind. 2 Terme) nachziehen,
+      // damit ein einzelnes fehlendes Synonym nicht das gesamte Paper versteckt.
+      const terms = extractCorpusTerms(q)
+      if (rows.length < 5 && terms.length >= 3) {
+        const seen = new Set(rows.map((r) => r.id))
+        const orQuery = buildFtsMatchQuery(q, 'OR')
+        const extra = (stmt.all(orQuery, projectId) as DocSearchRow[]).filter((r) => !seen.has(r.id))
+        rows = [...rows, ...extra].slice(0, 20)
+      }
     } catch {
       return []
     }
-    return rows.map((row) => ({
-      document_id: row.id,
-      title: row.title,
-      url: row.url,
-      origin: mapDocumentOrigin(row.origin),
-      char_len: row.char_len,
-      matches: findTextMatches(row.text, q),
-    }))
+    const hits = rows
+      .map((row) => ({
+        document_id: row.id,
+        title: row.title,
+        url: row.url,
+        origin: mapDocumentOrigin(row.origin),
+        char_len: row.char_len,
+        matches: findTextMatches(row.text, q),
+      }))
+      .filter((h) => h.matches.length > 0)
+    hits.sort((a, b) => (b.matches[0]?.matched_terms ?? 0) - (a.matches[0]?.matched_terms ?? 0))
+    return hits
   }
-}
-
-/** Nutzer-Query in eine sichere FTS5-Prefix-Query übersetzen. */
-function ftsQuery(raw: string): string {
-  return raw
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((t) => `"${t.replace(/"/g, '""')}"*`)
-    .join(' ')
 }
 
 export interface ScreeningHitInput {
@@ -2374,6 +2597,8 @@ export interface ScreeningHitInput {
   abstract: string | null
   cited_by_count: number | null
   is_open_access: boolean | null
+  is_retracted?: boolean
+  retraction_note?: string | null
   found_via: string[]
 }
 
@@ -2390,6 +2615,8 @@ interface ScreeningRow {
   abstract: string | null
   cited_by_count: number | null
   is_open_access: number | null
+  is_retracted?: number | null
+  retraction_note?: string | null
   found_via_json: string
   query: string | null
   search_log_id: string | null
@@ -2417,7 +2644,9 @@ interface DocumentRow {
   status: DocumentStatus
   origin?: string | null
   filename?: string | null
+  external_path?: string | null
   page_starts_json?: string | null
+  page_labels_json?: string | null
   capture_reason?: string | null
   document_role?: string | null
 }
@@ -2431,6 +2660,7 @@ interface ProjectRow {
   linked_research_id?: string | null
   policy_preset: string | null
   easy_writing_dir: string | null
+  penwright_dir?: string | null
   created_at: string
   updated_at: string
 }
@@ -2469,6 +2699,7 @@ function mapProject(row: ProjectRow): Project {
     kind: mapProjectKind(row.kind),
     policy_preset: row.policy_preset,
     easy_writing_dir: row.easy_writing_dir,
+    penwright_dir: row.penwright_dir ?? null,
     linked_research_id: row.linked_research_id ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -2543,6 +2774,17 @@ function parsePageStarts(raw: string | null | undefined): number[] | null {
   }
 }
 
+function parsePageLabels(raw: string | null | undefined): string[] | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed) || !parsed.every((s) => typeof s === 'string')) return null
+    return parsed.length > 0 ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 function mapDocument(row: DocumentRow): FetchedDocument {
   return {
     id: row.id,
@@ -2558,7 +2800,9 @@ function mapDocument(row: DocumentRow): FetchedDocument {
     status: row.status,
     origin: mapDocumentOrigin(row.origin),
     filename: row.filename ?? null,
+    external_path: row.external_path ?? null,
     page_starts: parsePageStarts(row.page_starts_json),
+    page_labels: parsePageLabels(row.page_labels_json),
     capture_reason: row.capture_reason ?? null,
     document_role: mapDocumentRole(row.document_role),
   }
@@ -2683,6 +2927,8 @@ function mapScreening(row: ScreeningRow): ScreeningCandidate {
     abstract: row.abstract,
     cited_by_count: row.cited_by_count,
     is_open_access: row.is_open_access == null ? null : row.is_open_access === 1,
+    is_retracted: row.is_retracted === 1,
+    retraction_note: row.retraction_note ?? null,
     found_via: parseJsonStrings(row.found_via_json),
     query: row.query,
     search_log_id: row.search_log_id,
@@ -2695,33 +2941,6 @@ function mapScreening(row: ScreeningRow): ScreeningCandidate {
     created_at: row.created_at,
     updated_at: row.updated_at,
   }
-}
-
-function findTextMatches(text: string, query: string, maxHits = 8): Array<{ start: number; end: number; snippet: string }> {
-  const terms = query
-    .split(/\s+/)
-    .map((t) => t.replace(/["*]/g, ''))
-    .filter((t) => t.length >= 2)
-  const hits: Array<{ start: number; end: number; snippet: string }> = []
-  const lower = text.toLowerCase()
-  for (const term of terms) {
-    const needle = term.toLowerCase()
-    let from = 0
-    while (hits.length < maxHits) {
-      const i = lower.indexOf(needle, from)
-      if (i < 0) break
-      const end = i + needle.length
-      const snipFrom = Math.max(0, i - 80)
-      const snipTo = Math.min(text.length, end + 80)
-      hits.push({
-        start: i,
-        end,
-        snippet: `${snipFrom > 0 ? '…' : ''}${text.slice(snipFrom, snipTo)}${snipTo < text.length ? '…' : ''}`,
-      })
-      from = end
-    }
-  }
-  return hits
 }
 
 interface BriefRow {

@@ -190,6 +190,7 @@ function ScreeningCard({
             {row.venue && <span className="truncate">{row.venue}</span>}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            {row.is_retracted && <Badge tone="red">ZURÜCKGEZOGEN</Badge>}
             <StatusBadge status={row.status} />
             {row.found_via.length > 1 && <Badge tone="emerald">{row.found_via.length} Register</Badge>}
             {row.found_via.length === 1 && <Badge tone="slate">{row.found_via[0]}</Badge>}

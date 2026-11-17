@@ -30,6 +30,8 @@ import type {
   ScreeningCandidate,
   CarrierProfile,
   CarrierWatchlistEntry,
+  StudyDesign,
+  PeerReviewStatus,
 } from '../shared/types'
 import type {
   AgentAuthStatus,
@@ -128,8 +130,8 @@ const api = {
     entityType: MarkEntityType,
     entityId: string
   ): Promise<{ marked: boolean; mark: Mark | null }> => ipcRenderer.invoke('marks:toggle', projectId, entityType, entityId),
-  assignSource: (sourceId: string, subQuestionId: string | null): Promise<Source> =>
-    ipcRenderer.invoke('sources:assign', sourceId, subQuestionId),
+  assignSource: (sourceId: string, subQuestionIdOrIds: string | string[] | null): Promise<Source> =>
+    ipcRenderer.invoke('sources:assign', sourceId, subQuestionIdOrIds),
   listDocuments: (projectId: string): Promise<Array<Omit<FetchedDocument, 'text'>>> => ipcRenderer.invoke('documents:list', projectId),
   getExcerpt: (documentId: string, start: number, end: number, context?: number): Promise<DocumentExcerpt | null> =>
     ipcRenderer.invoke('documents:excerpt', documentId, start, end, context),
@@ -197,6 +199,11 @@ const api = {
     edition: string | null
     editors: string[]
     booktitle: string | null
+    quote_locator?: string | null
+    study_design?: StudyDesign | null
+    sample_size?: number | null
+    sample_description?: string | null
+    peer_reviewed?: PeerReviewStatus | null
   }): Promise<Source> => ipcRenderer.invoke('biblio:imprint', input),
   snowballLiterature: (projectId: string, sourceId: string): Promise<{ references: number; citing: number; hint: string }> =>
     ipcRenderer.invoke('literature:snowball', projectId, sourceId),
@@ -227,6 +234,20 @@ const api = {
     remapped_citekeys: Array<{ from: string; to: string }>
     target: 'new' | 'existing'
   }> => ipcRenderer.invoke('export:easyWriting', input),
+  syncPenwright: (input: {
+    project_id: string
+    out_dir?: string
+  }): Promise<{
+    dir: string
+    bib_file: string
+    dossier_file: string
+    root_file: string | null
+    signed_count: number
+    with_pdf_count: number
+    remapped_citekeys: Array<{ from: string; to: string }>
+    files: string[]
+  }> => ipcRenderer.invoke('export:penwright', input),
+  unlinkPenwright: (projectId: string): Promise<{ unlinked: boolean }> => ipcRenderer.invoke('penwright:unlink', projectId),
   pickDirectory: (title: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickDirectory', title),
   dataRootInfo: (): Promise<DataRootInfo> => ipcRenderer.invoke('data:info'),
   setDataCloudSynced: (cloudSynced: boolean): Promise<DataRootInfo> => ipcRenderer.invoke('data:setCloudSynced', cloudSynced),

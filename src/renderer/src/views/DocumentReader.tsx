@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { type DocumentOpenInfo, type FetchedDocument, type SubQuestion, isCapturePending } from '../../../shared/types'
-import { pageForOffset } from '../../../shared/page-offset'
+import { matchSelectionToDocOffsets, pageForOffset } from '../../../shared/page-offset'
 import { Badge, Button, fmtDate } from '../components/ui'
 
 type DocMeta = Omit<FetchedDocument, 'text'>
@@ -72,13 +72,19 @@ export default function DocumentReader({
               <span>Abgerufen {fmtDate(doc.fetched_at)}</span>
               <span>{doc.char_len.toLocaleString('de-DE')} Zeichen</span>
               {citedBy > 0 && <span>{citedBy} Beleg(e)</span>}
-              {quotePage != null && <span>Stelle auf S. {quotePage}</span>}
+              {quotePage != null && (
+                <span>
+                  {doc.page_labels?.[quotePage - 1] && doc.page_labels[quotePage - 1] !== String(quotePage)
+                    ? `Druckseite ${doc.page_labels[quotePage - 1]} (PDF-Blatt ${quotePage})`
+                    : `PDF-Blatt ${quotePage}`}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap justify-end gap-2">
             {kind === 'pdf' && !capturePending && (
               <Button icon={showText ? 'picture_as_pdf' : 'notes'} onClick={() => setSurface((s) => (s === 'text' ? 'auto' : 'text'))}>
-                {showText ? 'PDF zeigen' : 'Text zum Belegen'}
+                {showText ? 'PDF zeigen' : 'Textansicht'}
               </Button>
             )}
             {info?.file_exists && (
@@ -217,7 +223,7 @@ function ReaderBody({
   onSelection: (sel: { start: number; end: number; quote: string } | null) => void
 }) {
   if (kind === 'pdf' && !preferText) {
-    return <PdfPages documentId={doc.id} initialPage={quotePage} />
+    return <PdfPages documentId={doc.id} doc={doc} initialPage={quotePage} onSelection={onSelection} />
   }
   switch (kind) {
     case 'pdf':
@@ -311,13 +317,25 @@ function TextBody({
   )
 }
 
-function PdfPages({ documentId, initialPage }: { documentId: string; initialPage: number | null }) {
+function PdfPages({
+  documentId,
+  doc,
+  initialPage,
+  onSelection,
+}: {
+  documentId: string
+  doc: FetchedDocument
+  initialPage: number | null
+  onSelection: (sel: { start: number; end: number; quote: string } | null) => void
+}) {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [message, setMessage] = useState<string | null>(null)
   const [pageCount, setPageCount] = useState(0)
   const [page, setPage] = useState(initialPage && initialPage > 0 ? initialPage : 1)
   const [scale, setScale] = useState(1.15)
+  const [selectionHint, setSelectionHint] = useState<string | null>(null)
 
   useEffect(() => {
     if (initialPage && initialPage > 0) setPage(initialPage)
@@ -325,10 +343,15 @@ function PdfPages({ documentId, initialPage }: { documentId: string; initialPage
 
   useEffect(() => {
     let cancelled = false
-    const canvases: HTMLCanvasElement[] = []
+    let observer: IntersectionObserver | null = null
+    let loadedPdf: { numPages: number; getPage: (n: number) => Promise<any>; destroy: () => Promise<void> } | null = null
+    const renderedPages = new Map<number, { cancel: () => void; cleanup: () => void }>()
+    const renderingInFlight = new Set<number>()
+
     void (async () => {
       setStatus('loading')
       setMessage(null)
+      setSelectionHint(null)
       try {
         const bytes = await window.api.readDocumentPdf(documentId)
         if (!bytes || cancelled) {
@@ -347,25 +370,140 @@ function PdfPages({ documentId, initialPage }: { documentId: string; initialPage
           await pdf.destroy()
           return
         }
+        loadedPdf = pdf
         setPageCount(pdf.numPages)
+
+        const firstPage = await pdf.getPage(1)
+        const defaultViewport = firstPage.getViewport({ scale })
+        const defaultW = Math.round(defaultViewport.width)
+        const defaultH = Math.round(defaultViewport.height)
+
         const host = hostRef.current
-        if (host) host.replaceChildren()
+        if (!host || cancelled) return
+        host.replaceChildren()
+
+        const slots = new Map<number, HTMLDivElement>()
         for (let n = 1; n <= pdf.numPages; n++) {
-          const pg = await pdf.getPage(n)
-          const viewport = pg.getViewport({ scale })
-          const canvas = document.createElement('canvas')
-          canvas.id = `pdf-page-${n}`
-          canvas.width = viewport.width
-          canvas.height = viewport.height
-          canvas.className = 'mx-auto mb-4 block border border-hairline bg-bg'
-          canvas.setAttribute('aria-label', `Seite ${n}`)
-          const ctx = canvas.getContext('2d')
-          if (ctx) await pg.render({ canvasContext: ctx, viewport }).promise
-          canvases.push(canvas)
-          hostRef.current?.appendChild(canvas)
+          const slot = document.createElement('div')
+          slot.id = `pdf-page-${n}`
+          slot.dataset.pageNumber = String(n)
+          slot.style.width = `${defaultW}px`
+          slot.style.minHeight = `${defaultH}px`
+          slot.className = 'relative mx-auto mb-4 border border-hairline bg-bg'
+          slot.setAttribute('aria-label', `Seite ${n}`)
+          slots.set(n, slot)
+          host.appendChild(slot)
         }
-        await pdf.destroy()
-        if (!cancelled) setStatus('ready')
+
+        const renderSlot = async (pageNo: number) => {
+          if (cancelled || renderedPages.has(pageNo) || renderingInFlight.has(pageNo) || !loadedPdf) return
+          const slot = slots.get(pageNo)
+          if (!slot) return
+          renderingInFlight.add(pageNo)
+          let renderTask: { promise: Promise<void>; cancel: () => void } | null = null
+          let textLayer: { render: () => Promise<void>; cancel: () => void } | null = null
+          try {
+            const pg = await loadedPdf.getPage(pageNo)
+            if (cancelled) return
+            const viewport = pg.getViewport({ scale })
+            const w = Math.round(viewport.width)
+            const h = Math.round(viewport.height)
+            slot.style.width = `${w}px`
+            slot.style.height = `${h}px`
+            slot.style.minHeight = `${h}px`
+
+            const dpr = Math.min(window.devicePixelRatio || 1, 2)
+            const canvas = document.createElement('canvas')
+            canvas.width = Math.round(viewport.width * dpr)
+            canvas.height = Math.round(viewport.height * dpr)
+            canvas.style.width = `${w}px`
+            canvas.style.height = `${h}px`
+            canvas.className = 'block select-none'
+
+            const ctx = canvas.getContext('2d')
+            if (ctx) {
+              if (dpr !== 1) ctx.scale(dpr, dpr)
+              const rTask = pg.render({ canvasContext: ctx, viewport })
+              renderTask = rTask
+              await rTask.promise
+            }
+            if (cancelled) return
+
+            const layerDiv = document.createElement('div')
+            layerDiv.className = 'pdf-text-layer'
+            layerDiv.style.setProperty('--scale-factor', String(viewport.scale))
+            pdfjs.setLayerDimensions(layerDiv, viewport)
+
+            slot.replaceChildren(canvas, layerDiv)
+
+            const textContent = await pg.getTextContent()
+            if (cancelled) return
+            const tLayer = new pdfjs.TextLayer({
+              textContentSource: textContent,
+              container: layerDiv,
+              viewport,
+            })
+            textLayer = tLayer
+            await tLayer.render()
+
+            renderedPages.set(pageNo, {
+              cancel: () => {
+                renderTask?.cancel()
+                textLayer?.cancel()
+              },
+              cleanup: () => {
+                textLayer?.cancel()
+                slot.replaceChildren()
+              },
+            })
+          } catch {
+            /* Abgebrochener Render bei schnellem Scrollen/Zoom */
+          } finally {
+            renderingInFlight.delete(pageNo)
+          }
+        }
+
+        const evictDistantPages = (centerPage: number) => {
+          for (const [num, handle] of renderedPages.entries()) {
+            if (Math.abs(num - centerPage) > 6) {
+              handle.cleanup()
+              renderedPages.delete(num)
+            }
+          }
+        }
+
+        observer = new IntersectionObserver(
+          (entries) => {
+            let topVisible: number | null = null
+            for (const entry of entries) {
+              const n = Number((entry.target as HTMLElement).dataset.pageNumber)
+              if (!Number.isFinite(n) || n < 1) continue
+              if (entry.isIntersecting) {
+                void renderSlot(n)
+                if (topVisible === null || n < topVisible) topVisible = n
+              }
+            }
+            if (topVisible !== null) {
+              setPage(topVisible)
+              evictDistantPages(topVisible)
+            }
+          },
+          {
+            root: scrollRef.current,
+            rootMargin: '800px 0px',
+            threshold: 0.01,
+          }
+        )
+
+        for (const slot of slots.values()) observer.observe(slot)
+        const startPage = initialPage && initialPage > 0 && initialPage <= pdf.numPages ? initialPage : 1
+        await renderSlot(startPage)
+        if (!cancelled) {
+          setStatus('ready')
+          if (startPage > 1) {
+            slots.get(startPage)?.scrollIntoView({ block: 'start' })
+          }
+        }
       } catch (err) {
         if (!cancelled) {
           setStatus('error')
@@ -373,34 +511,71 @@ function PdfPages({ documentId, initialPage }: { documentId: string; initialPage
         }
       }
     })()
+
     return () => {
       cancelled = true
-      for (const c of canvases) c.remove()
+      observer?.disconnect()
+      for (const handle of renderedPages.values()) {
+        handle.cancel()
+        handle.cleanup()
+      }
+      renderedPages.clear()
+      hostRef.current?.replaceChildren()
+      if (loadedPdf) {
+        void loadedPdf.destroy().catch(() => {})
+      }
     }
   }, [documentId, scale])
 
-  useEffect(() => {
-    if (status !== 'ready') return
-    const el = document.getElementById(`pdf-page-${page}`)
+  const jumpToPage = (target: number) => {
+    const clamped = pageCount > 0 ? Math.max(1, Math.min(pageCount, target)) : Math.max(1, target)
+    setPage(clamped)
+    const el = document.getElementById(`pdf-page-${clamped}`)
     el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  }, [status, page, documentId])
+  }
+
+  const handleMouseUp = () => {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return
+    const host = hostRef.current
+    const range = sel.getRangeAt(0)
+    if (!host || !host.contains(range.commonAncestorContainer)) return
+    const raw = sel.toString().trim()
+    if (raw.length < 20) return
+
+    const anchorEl =
+      range.startContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.startContainer as Element)
+        : range.startContainer.parentElement
+    const slotEl = anchorEl?.closest('[data-page-number]') as HTMLElement | null
+    const pageNo = slotEl ? Number(slotEl.dataset.pageNumber) : page
+
+    const matched = matchSelectionToDocOffsets(doc.text, doc.page_starts, Number.isFinite(pageNo) ? pageNo : null, raw)
+    if (matched) {
+      setSelectionHint(null)
+      onSelection(matched)
+    } else {
+      setSelectionHint('Stelle konnte im extrahierten Text nicht eindeutig zugeordnet werden — nutze oben „Textansicht“ zum Belegen.')
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-5 py-2 text-sm">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-5 py-2 text-sm">
         <Button
           disabled={page <= 1}
-          onClick={() => setPage((p) => Math.max(1, p - 1))}
+          onClick={() => jumpToPage(page - 1)}
           title="Vorherige Seite"
           icon="chevron_left"
         />
         <span className="font-mono text-xs text-muted">
           Seite {page}
           {pageCount ? ` / ${pageCount}` : ''}
+          {doc.page_labels?.[page - 1] && doc.page_labels[page - 1] !== String(page) ? ` (Druck S. ${doc.page_labels[page - 1]})` : ''}
         </span>
         <Button
           disabled={pageCount > 0 && page >= pageCount}
-          onClick={() => setPage((p) => (pageCount ? Math.min(pageCount, p + 1) : p + 1))}
+          onClick={() => jumpToPage(page + 1)}
           title="Nächste Seite"
           icon="chevron_right"
         />
@@ -412,10 +587,14 @@ function PdfPages({ documentId, initialPage }: { documentId: string; initialPage
         <Button onClick={() => setScale((s) => Math.min(2.4, Math.round((s + 0.15) * 100) / 100))} title="Vergrößern">
           +
         </Button>
+        <span className="ml-auto text-[11px] text-muted">Im PDF Text markieren → direkt Beleg anlegen</span>
       </div>
+      {selectionHint && <p className="border-b border-hairline bg-warn-bg px-5 py-1.5 text-xs text-warn">{selectionHint}</p>}
       {status === 'error' && <p className="px-5 py-4 text-sm text-bad">{message ?? 'PDF konnte nicht geöffnet werden.'}</p>}
       {status === 'loading' && <p className="px-5 py-4 text-sm text-muted">PDF wird geladen …</p>}
-      <div ref={hostRef} className="min-h-0 flex-1 overflow-auto bg-wash px-4 py-4" />
+      <div ref={scrollRef} onMouseUp={handleMouseUp} className="min-h-0 flex-1 overflow-auto bg-wash px-4 py-4">
+        <div ref={hostRef} />
+      </div>
     </div>
   )
 }

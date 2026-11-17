@@ -10,7 +10,7 @@ Zwei Arbeitsweisen, ein Cursor-Abo, eine SQLite-Datei auf deinem Rechner. Die Mo
 
 | Du öffnest ein … | Dann |
 |---|---|
-| **Research-Projekt** | Brief und Blickwinkel klären, gezielt suchen, Offset-Zitate, Karte, Sign-off, Dossier nach Easy Writing. Die App **schreibt den Artikel nicht**. |
+| **Research-Projekt** | Brief und Blickwinkel klären, gezielt suchen, Offset-/Anker-Zitate, Synthese-Matrix, Sign-off, Live-Sync nach **Penwright** (oder Export nach Easy Writing). Die App **schreibt den Artikel nicht**. |
 | **Notebook-Projekt** | PDFs und YouTube-Links ablegen, im Chat fragen, Antworten als **bearbeitbare Markdown-Notizen** speichern, optional HTML-Folien/Tabellen unter `artifacts/`. |
 
 Deep-Research-Werkzeuge liefern Berichte mit Fußnoten. Was oft fehlt: Nachvollziehbarkeit. Links können stimmen, die **faktische Deckung liegt trotzdem nur bei 39–77 %** — und **fällt um ~42 %**, wenn die Tool-Calls von 2 auf 150 steigen ([arXiv 2605.06635](https://arxiv.org/abs/2605.06635)).
@@ -36,16 +36,17 @@ Hochgeladene PDFs sind **Seed-Quellen** im selben Korpus — sie bleiben im Proj
 
 Nach der Research geht es so weiter:
 
-1. **Recherchieren und prüfen** — diese Plattform
-2. **Bibliothek** — [Zotero](https://www.zotero.org) mit Better BibTeX. Übernommene Quellen gehen dorthin, PDFs bleiben eine Datei (verknüpft, z. B. in Dropbox).
-3. **Schreiben und setzen** — [Easy Writing](https://github.com/renejes/easy-writing) oder direkt [Penwright](https://github.com/renejes/penwright). Deutsch `[@citekey, S. 12]`, englisch `p. 12`. Den Artikel schreibt diese App nicht.
+1. **Recherchieren, methodisch einordnen und prüfen** — diese Plattform (inkl. Retraction-Guard, Studiendesign/$N$ und Synthese-Matrix)
+2. **Direkt in [Penwright](https://github.com/renejes/penwright) schreiben & setzen (ohne Zotero)** — Penwright-Projektordner einmal unter *Plan* verknüpfen: jedes **„Übernehmen“** auf dem Human Desk aktualisiert automatisch live `references.bib` (inkl. verlinkter Original-PDFs ohne Dateikopie) und `apropos-dossier.md` (Synthese-Matrix, `@citekey[S. 414]`, wörtliche Zitate, Claims und Tabus).
+3. **Alternativen** — Export als Ordnerprojekt für [Easy Writing](https://github.com/renejes/easy-writing) (`research.mdx` + `.bib`) oder optional in eine lokale [Zotero](https://www.zotero.org)-Bibliothek. Den Artikel schreibt diese App nicht.
 
 ```mermaid
 flowchart LR
-    R[apROPos] -->|übernommene Quellen| Z[Zotero]
+    R[apROPos] -->|Live-Sync ohne Zotero<br/>references.bib + PDF-Links + apropos-dossier.md| P[Penwright]
     R -->|Easy Writing<br/>research.mdx · .bib · .ris| E[Easy Writing]
-    Z -->|Better BibTeX| P[Penwright]
+    R -.->|optional| Z[Zotero]
     E -->|MDX ohne research.mdx| P
+    Z -.->|Better BibTeX| P
 ```
 
 Easy Writing öffnet denselben Ordner: `research.mdx` ist das Dossier, `index.mdx` bzw. die Paper-Kapitel bleiben zum Schreiben. Citekeys in der `.bib` stimmen. Beim Export dort `research.mdx` abwählen.
@@ -89,16 +90,16 @@ Ohne adoptierten Brief lehnen Suche und Quellenabruf ab. Uploads brauchen keinen
 
 | Mechanismus | Was es bedeutet |
 |---|---|
-| **Unfälschbare Zitate** | Der Server speichert den Text und schneidet das Zitat an Zeichenpositionen. Das Modell tippt nichts ab. |
-| **Seed-Korpus** | Eigene PDFs unter Plan, im Kopf oder per Büroklammer ablegen — die KI prüft sie zusätzlich zur Online-Suche. |
-| **Verwandte Research** | Andere Projekte verknüpfen. Die KI darf dort lesen; was hier zitiert werden soll, kopiert sie her — du übernimmst erneut. |
-| **Arbeitsnotizen** | Eine `NOTES.md` unter Plan. Die KI hängt Querverweise und Sackgassen an; du liest und kürzt. Kein Beleg — Bericht und BibTeX ignorieren die Datei. |
-| **Arbeitstisch** | Agent-Desk zum Zuschauen, Human Desk zum Übernehmen. Citekey und Typ stehen in der Akte. Sign-off nur du. |
-| **Bibliografie** | Die `.bib` und die `.ris` schreibt der Server, nur aus übernommenen Quellen. Band, Heft, Seiten, Verlag, Ort, Auflage und Herausgeber kommen aus Crossref oder von dir auf dem Human Desk. Ein gesetzter Typ bleibt auch ohne DOI. Fehlende Felder bleiben leer. |
-| **Zotero** | Nach Korpus und verwandten Projekten durchsucht die KI die lokale Bibliothek und holt vorhandene PDFs in den Korpus, ohne sie zu kopieren. Die Citekey aus Zotero bleibt. **Nach Zotero** legt nur Übernommene ab (Schlagwort `apROPos`). Zotero muss laufen. |
-| **Schneeball** | An einer übernommenen Quelle mit DOI: Literaturverzeichnis und spätere Zitationen aus OpenAlex. Treffer, keine Quellen. |
-| **Such-Lage** | Nach jeder Welle: was getroffen ist, was fehlt, was als Nächstes passiert. |
-| **Messbare Tiefe** | Teilfragen und Lückenliste, keine globale Stückzahl. |
+| **Unfälschbare Zitate & Anker** | Der Server speichert den Volltext (zweispaltig bereinigt, Kolumnentitel gefiltert, Silbentrennungen geheilt) und schneidet Zitate in `add_source`, `log_extraction` und `link_claim_to_source` per Zeichen-Offset oder deterministischen Text-Ankern (`quote_start_anchor` / `quote_end_anchor`) selbst aus. |
+| **Echte Druckseiten statt PDF-Blatt** | Liest eingebettete PDF-Page-Labels und gleicht Werk-Seitenbereiche (`412–429`) ab. Wo ein Deckblatt die Zählung verschiebt, wird niemals blind `S. 3` ausgegeben, sondern ehrlich `PDF-Blatt 3` markiert. |
+| **Retraction-Guard & Methodik** | Erkennt zurückgezogene Publikationen (Crossref, OpenAlex, Europe PMC) automatisch, sperrt sie für Übernahme, Bericht und `.bib` und erfasst Studiendesign (*Meta-Analyse, RCT, Längsschnitt, Querschnitt …*), Stichprobe $N$ und Peer-Review-Status. |
+| **Synthese-Matrix & Kontroversen** | Der Tab **Synthese** stellt Studien je Teilfrage nach Evidenzstärke gegenüber, summiert Primär-Stichproben ohne Doppelzählung und hebt Widersprüche (`contrasts`) für den Diskussionsteil hervor. |
+| **Penwright-Live-Sync** | Verknüpft ein Research-Projekt direkt mit einem Penwright-Hausarbeitsordner: `references.bib` (mit verlinkten PDFs im `file`-Feld, ohne Kopie in `sources/`) und `apropos-dossier.md` aktualisieren sich bei jedem Sign-off automatisch. |
+| **Zweisprachige Literatursuche + PubMed** | `search_literature` durchsucht OpenAlex, Crossref, Europe PMC, Semantic Scholar und OpenAIRE (optional **PubMed** via NCBI E-Utilities und **arXiv**), bereitet Queries API-gerecht auf und bündelt auf Wunsch deutsche `query` + englische `query_en` in einer Welle. |
+| **Mehrere Teilfragen je Paper** | Ein Grundlagenpaper kann über `sub_question_ids` / `assign_source` mehrere Teilfragen gleichzeitig abdecken (`n:m`), ohne Duplikate zu erzwingen. |
+| **Präzise Bibliografie** | Stabile Citekeys (`vandijk2008discourse`), korrekte Behandlung von Namenspartikeln (`van`, `von`, `van der`), Suffixen (`Jr.`, `III`) und Körperschaften (`{{World Health Organization}}`) in BibTeX und RIS. |
+| **Virtualisierter PDF-Reader** | Rendert große PDFs verzögerungsfrei per Viewport-Virtualisierung inkl. Text-Layer: direkt im PDF markieren legt sofort einen Offset-Beleg an. |
+| **Seed-Korpus & Verwandte Research** | Eigene PDFs ohne Brief ablegen; verwandte Research-Projekte für mehrteilige Arbeiten verknüpfen; Arbeitsnotizen in `NOTES.md`. |
 
 ## Wie Notebook funktioniert
 
@@ -195,15 +196,17 @@ stdio (Claude Desktop) als Fallback in den Einstellungen. Alle Clients teilen di
 | `list_related_research` / `read_related_document` / `import_related_source` | In verknüpfte Research-Projekte schauen; Kopie landet pending |
 | `read_project_notes` / `append_project_notes` | Gemeinsames Pad (`NOTES.md` unter Plan). Kein Beleg |
 | `search_biblio` / `propose_biblio` | DOI bei Crossref nachschlagen; Vorschlag auf den Human Desk. Übernehmen nur du |
-| `fetch_source` / `add_source` / `exclude_source` | Quellen mit erzwungener Provenienz |
+| `fetch_source` / `add_source` / `log_extraction` / `exclude_source` | Quellen & Zweitzitate mit erzwungener Provenienz (Text-Anker oder Offsets), Methodik/$N$ & Retraction-Check |
+| `link_claim_to_source` | Aussagen (Claims) mit Quelle + verifizierter Belegstelle verknüpfen (`supports` / `contrasts`) |
 | `save_note` / `list_notes` / `update_note` | Notebook-Notizen (Offsets schneidet der Server) |
 | `list_artifacts` | Dateien unter `artifacts/` |
-| `plan_research` / `get_coverage_gaps` / `next_round` | Teilfragen, Lücken, Sättigung |
-| `search_zotero` / `ingest_zotero_pdf` | Lokale Zotero-Bibliothek; PDF in den Korpus, Citekey bleibt |
-| `search_literature` | OpenAlex, Crossref, Europe PMC, Semantic Scholar, OpenAIRE |
+| `plan_research` / `assign_source` / `get_coverage_gaps` / `next_round` | Teilfragen (`n:m`-Zuordnung), Lücken, Sättigung |
+| `search_zotero` / `ingest_zotero_pdf` | Optional: Lokale Zotero-Bibliothek; PDF in den Korpus, Citekey bleibt |
+| `search_literature` | OpenAlex, Crossref, Europe PMC, Semantic Scholar, OpenAIRE (+ optional `pubmed`, `arxiv`, zweisprachig `query` + `query_en`) |
 | `snowball_literature` | Rückwärts und vorwärts an einer übernommenen DOI |
 | `reflect_search` | Lage nach einer Suchwelle |
-| `export_bibliography` | BibTeX oder RIS nur aus `human_signed` |
+| `sync_to_penwright` | Synchronisiert `references.bib` (inkl. PDF-`file`-Links ohne Kopie) + `apropos-dossier.md` ins Penwright-Projekt |
+| `export_bibliography` | BibTeX oder RIS nur aus `human_signed` (ohne zurückgezogene Arbeiten) |
 | `export_to_zotero` | Übernommene Quellen in die lokale Bibliothek |
 | `export_easy_writing` / `export_writing_pack` | Easy-Writing-Ordner bzw. Markdown-Schreibpaket |
 
@@ -244,6 +247,7 @@ HANDOVER.md           Einstieg für einen neuen Chat / Contributor
 | [02 Projekt-Status](documentation/02-project-status.md) | Aktueller Stand der Anwendung |
 | [03 Next Steps](documentation/03-next-steps.md) | Echter Modell-Lauf (Research) |
 | [08 Notebook](documentation/08-notebook.md) | Unterschiede Research/Notebook, Dateien, Gates |
+| [09 Research-Audit & Roadmap](documentation/09-research-audit-und-roadmap.md) | Systematisches Audit & Umsetzung der Phasen 1–3 (Zitier-Integrität, PDF/Suche, Retraction-Guard, Synthese-Matrix, Text-Anker) |
 | Archiv | [04](documentation/done/04-feasability.md) · [05](documentation/done/05-market-research.md) · [06](documentation/done/06-eigene-research-engine.md) · [07](documentation/done/07-clients.md) |
 
 ```bash

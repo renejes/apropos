@@ -26,7 +26,7 @@ function kindFromDoc(doc: FetchedDocument, filePath: string | null): DocumentOpe
   return 'text'
 }
 
-/** Datei am Dokument — physisch im Workspace des besitzenden Projekts (Research bei Link). */
+/** Datei am Dokument — physisch im Workspace des besitzenden Projekts (Research bei Link) oder am verknüpften externen Pfad. */
 export function inspectDocumentOpen(repo: Repo, documentId: string): DocumentOpenInfo {
   const doc = repo.getDocument(documentId)
   if (!doc) {
@@ -37,21 +37,12 @@ export function inspectDocumentOpen(repo: Repo, documentId: string): DocumentOpe
     )
   }
 
-  let filePath: string | null = null
-  let fileExists = false
-  if (doc.filename) {
-    try {
-      filePath = resolveInboxFile(workspaceFor(doc.project_id), doc.filename)
-      fileExists = existsSync(filePath)
-    } catch {
-      filePath = null
-      fileExists = false
-    }
-  }
+  const filePath = resolveDocumentDiskPath(repo, documentId)
+  const fileExists = filePath !== null
 
   let kind = kindFromDoc(doc, filePath)
   if (kind === 'pdf' && !fileExists) kind = 'missing'
-  if ((kind === 'html' || kind === 'text') && doc.filename && !fileExists && !doc.url.startsWith('http')) {
+  if ((kind === 'html' || kind === 'text') && (doc.filename || doc.external_path) && !fileExists && !doc.url.startsWith('http')) {
     kind = 'missing'
   }
 
@@ -63,17 +54,16 @@ export function inspectDocumentOpen(repo: Repo, documentId: string): DocumentOpe
     file_exists: fileExists,
     origin: doc.origin,
     page_starts: doc.page_starts,
+    page_labels: doc.page_labels ?? null,
   }
 }
 
 export function readDocumentPdfBytes(repo: Repo, documentId: string): Buffer | null {
   const info = inspectDocumentOpen(repo, documentId)
-  if (info.kind !== 'pdf' || !info.file_exists || !info.filename) return null
-  const doc = repo.getDocument(documentId)
-  if (!doc?.filename) return null
+  if (info.kind !== 'pdf' || !info.file_exists) return null
+  const abs = resolveDocumentDiskPath(repo, documentId)
+  if (!abs) return null
   try {
-    const abs = resolveInboxFile(workspaceFor(doc.project_id), doc.filename)
-    if (!existsSync(abs)) return null
     return readFileSync(abs)
   } catch {
     return null
@@ -82,11 +72,17 @@ export function readDocumentPdfBytes(repo: Repo, documentId: string): Buffer | n
 
 export function resolveDocumentDiskPath(repo: Repo, documentId: string): string | null {
   const doc = repo.getDocument(documentId)
-  if (!doc?.filename) return null
-  try {
-    const abs = resolveInboxFile(workspaceFor(doc.project_id), doc.filename)
-    return existsSync(abs) ? abs : null
-  } catch {
-    return null
+  if (!doc) return null
+  if (doc.filename) {
+    try {
+      const abs = resolveInboxFile(workspaceFor(doc.project_id), doc.filename)
+      if (existsSync(abs)) return abs
+    } catch {
+      /* Fallback auf external_path */
+    }
   }
+  if (doc.external_path && existsSync(doc.external_path)) {
+    return doc.external_path
+  }
+  return null
 }

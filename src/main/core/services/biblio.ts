@@ -1,14 +1,26 @@
 import { z } from 'zod'
 import type { Repo } from '../repo'
 import { extractDoi } from '../enforce/fetchers'
-import type { BibEntryType, BiblioFoundVia, BiblioSuggestion, Source, SourceKind } from '../../../shared/types'
+import {
+  PEER_REVIEW_STATUSES,
+  STUDY_DESIGNS,
+  type BibEntryType,
+  type BiblioFoundVia,
+  type BiblioSuggestion,
+  type PeerReviewStatus,
+  type Source,
+  type SourceKind,
+} from '../../../shared/types'
+import { creatorCitekeyToken, formatStructuredCreator } from '../../../shared/authors'
 import { ServiceError } from './research'
 import { contactUserAgent, resolveContactEmail } from '../contact-email'
 import { sourceToBibtex, sourcesToRis } from './bibliography-format'
+import { inspectDocumentOpen, resolveDocumentDiskPath } from './reader'
 
 export {
   bibliographyType,
   citeMarker,
+  formatBibtexPdfFileField,
   formatLocator,
   locatorStyleForLang,
   rewriteCiteMarkers,
@@ -73,6 +85,33 @@ export interface BiblioMeta {
   edition: string | null
   editors: string[]
   booktitle: string | null
+  peer_reviewed?: PeerReviewStatus | null
+  is_retracted?: boolean
+  retraction_note?: string | null
+}
+
+export function detectTitleRetraction(title: string | null | undefined): string | null {
+  if (!title) return null
+  if (/^\s*\[?\s*(?:retracted(?:\s+article|\s+paper)?|withdrawn(?:\s+article)?)\s*[:\]]/i.test(title)) {
+    return 'Titel kennzeichnet die Arbeit als zurückgezogen (RETRACTED/WITHDRAWN).'
+  }
+  return null
+}
+
+export function detectCrossrefRetraction(it: Record<string, unknown>, title: string | null): string | null {
+  const updates = Array.isArray(it['update-to']) ? (it['update-to'] as Array<Record<string, unknown>>) : []
+  const retractUpdate = updates.find((u) => /^(?:retraction|withdrawal|removal)$/i.test(String(u?.type ?? '')))
+  if (retractUpdate) {
+    const noticeDoi = typeof retractUpdate.DOI === 'string' ? retractUpdate.DOI : null
+    return `Zurückgezogen laut Crossref (${String(retractUpdate.type)}${noticeDoi ? `, Notice: ${noticeDoi}` : ''}).`
+  }
+  const rel = it.relation as Record<string, unknown> | undefined
+  const retractedBy = Array.isArray(rel?.['is-retracted-by']) ? (rel['is-retracted-by'] as Array<Record<string, unknown>>) : []
+  if (retractedBy.length > 0) {
+    const id = typeof retractedBy[0]?.id === 'string' ? retractedBy[0].id : null
+    return `Zurückgezogen laut Crossref-Relation (is-retracted-by${id ? `: ${id}` : ''}).`
+  }
+  return detectTitleRetraction(title)
 }
 
 export function slugPart(raw: string): string {
@@ -84,7 +123,7 @@ export function slugPart(raw: string): string {
 }
 
 export function citekeyBase(authors: string[], year: number | null, title: string): string {
-  const last = authors[0]?.trim().split(/\s+/).pop() || 'anon'
+  const last = creatorCitekeyToken(authors[0])
   const y = year && year > 0 ? String(year) : 'nd'
   const words = title
     .split(/[\s:;,.!?/—–-]+/)
@@ -139,9 +178,8 @@ function personNames(raw: unknown): string[] {
   return raw
     .slice(0, 12)
     .map((a) => {
-      const rec = a as { given?: string; family?: string; name?: string }
-      if (typeof rec.name === 'string' && rec.name.trim()) return rec.name.trim()
-      return [rec.given, rec.family].filter(Boolean).join(' ')
+      const rec = a as { given?: string; family?: string; name?: string; suffix?: string }
+      return formatStructuredCreator(rec) ?? ''
     })
     .filter(Boolean)
 }
@@ -210,15 +248,18 @@ export async function lookupDoi(doi: string): Promise<BiblioMeta | null> {
     const it = data.message
     if (!it) return null
     const year = (it.issued as { 'date-parts'?: number[][] } | undefined)?.['date-parts']?.[0]?.[0] ?? null
-    const authors = Array.isArray(it.author)
-      ? (it.author as Array<{ given?: string; family?: string }>)
-          .slice(0, 12)
-          .map((a) => [a.given, a.family].filter(Boolean).join(' '))
-          .filter(Boolean)
-      : []
-    const mapped = mapCrossrefType(typeof it.type === 'string' ? it.type : undefined)
+    const authors = personNames(it.author)
+    const crossrefType = typeof it.type === 'string' ? it.type : undefined
+    const mapped = mapCrossrefType(crossrefType)
     const title = Array.isArray(it.title) ? String(it.title[0] ?? '') : null
     const imprint = imprintFromCrossref(it, mapped.entry_type)
+    const retractionNote = detectCrossrefRetraction(it, title)
+    const peerReviewed: PeerReviewStatus | null =
+      crossrefType === 'posted-content'
+        ? 'preprint'
+        : crossrefType === 'journal-article' || crossrefType === 'proceedings-article'
+          ? 'yes'
+          : null
     return {
       doi: id,
       authors,
@@ -235,6 +276,9 @@ export async function lookupDoi(doi: string): Promise<BiblioMeta | null> {
       edition: imprint.edition,
       editors: imprint.editors,
       booktitle: imprint.booktitle,
+      peer_reviewed: peerReviewed,
+      is_retracted: Boolean(retractionNote),
+      retraction_note: retractionNote,
     }
   } catch {
     try {
@@ -254,15 +298,25 @@ export async function lookupDoi(doi: string): Promise<BiblioMeta | null> {
           : { entry_type: 'article' as const, source_kind: 'empirical' as const }
       const imprint = imprintFromOpenAlex(data)
       const venue = (data.primary_location as { source?: { display_name?: string } } | undefined)?.source?.display_name ?? null
+      const oaTitle = typeof data.display_name === 'string' ? data.display_name : null
+      const oaRetracted = data.is_retracted === true
+      const retractionNote = oaRetracted
+        ? 'Zurückgezogen laut OpenAlex (is_retracted=true).'
+        : detectTitleRetraction(oaTitle)
+      const peerReviewed: PeerReviewStatus | null =
+        workType === 'preprint' ? 'preprint' : workType === 'article' && venue ? 'yes' : null
       return {
         doi: id,
         authors,
         year: typeof data.publication_year === 'number' ? data.publication_year : null,
         venue: workType === 'book-chapter' ? null : venue,
-        title: typeof data.display_name === 'string' ? data.display_name : null,
+        title: oaTitle,
         entry_type: mapped.entry_type,
         source_kind: mapped.source_kind,
         ...imprint,
+        peer_reviewed: peerReviewed,
+        is_retracted: Boolean(retractionNote),
+        retraction_note: retractionNote,
       }
     } catch {
       return null
@@ -295,7 +349,22 @@ export function applyLookedUpBiblio(
         repo.listCitekeys(source.project_id).filter((k) => k !== source.citekey),
         citekeyBase(authors, year, title)
       )
-  return repo.setSourceBiblio(source.id, {
+  const screeningHit = repo.findScreeningCandidate(source.project_id, {
+    url: source.url,
+    doi: doi ?? meta?.doi ?? null,
+  })
+  const inferredPeerReview: PeerReviewStatus | null =
+    source.peer_reviewed ??
+    meta?.peer_reviewed ??
+    (source.url.includes('arxiv.org') || screeningHit?.found_via.includes('arxiv') ? 'preprint' : null)
+  const isRetracted = Boolean(meta?.is_retracted || screeningHit?.is_retracted || detectTitleRetraction(title))
+  const retractionNote =
+    meta?.retraction_note ??
+    screeningHit?.retraction_note ??
+    detectTitleRetraction(title) ??
+    null
+
+  const updated = repo.setSourceBiblio(source.id, {
     doi: doi ?? meta?.doi ?? null,
     authors_json: authors.length ? JSON.stringify(authors) : source.authors_json,
     year,
@@ -311,7 +380,26 @@ export function applyLookedUpBiblio(
     entry_type: entryType,
     citekey,
     source_kind: kind,
+    peer_reviewed: inferredPeerReview,
+    is_retracted: isRetracted ? 1 : 0,
+    retraction_note: retractionNote,
   })
+
+  if (isRetracted) {
+    const existingFlags = repo
+      .listUncertaintyFlags(source.project_id)
+      .filter((f) => f.entity_type === 'source' && f.entity_id === source.id)
+    if (!existingFlags.some((f) => /zurückgezogen|retracted/i.test(f.uncertainty_reason))) {
+      repo.addUncertaintyFlag({
+        entity_type: 'source',
+        entity_id: source.id,
+        uncertainty_reason: `ZURÜCKGEZOGENE PUBLIKATION (RETRACTED): ${retractionNote ?? 'Nicht für wissenschaftliche Aussagen verwenden.'}`,
+        confidence_level: 'high',
+        actor: 'system:retraction-guard',
+      })
+    }
+  }
+  return updated
 }
 
 function signedExportSources(repo: Repo, projectId: string, sourceIds?: string[] | null): Source[] {
@@ -322,7 +410,10 @@ function signedExportSources(repo: Repo, projectId: string, sourceIds?: string[]
       'Rufe list_projects auf und verwende eine der dort genannten project_id.'
     )
   }
-  let sources = repo.listSources(projectId).filter((s) => s.review_status === 'human_signed')
+  // Zurückgezogene Arbeiten (is_retracted === 1) dürfen niemals in die .bib oder .ris der Arbeit gelangen!
+  let sources = repo
+    .listSources(projectId)
+    .filter((s) => s.review_status === 'human_signed' && !s.is_retracted)
   if (sourceIds?.length) {
     const want = new Set(sourceIds)
     sources = sources.filter((s) => want.has(s.id))
@@ -330,10 +421,35 @@ function signedExportSources(repo: Repo, projectId: string, sourceIds?: string[]
   return sources
 }
 
-export function exportBibliography(repo: Repo, projectId: string, sourceIds?: string[] | null): string {
+export function resolveSourcePdfPath(repo: Repo, source: Pick<Source, 'document_id'>): string | null {
+  if (!source.document_id) return null
+  try {
+    const info = inspectDocumentOpen(repo, source.document_id)
+    if (info.kind !== 'pdf' || !info.file_exists) return null
+    return resolveDocumentDiskPath(repo, source.document_id)
+  } catch {
+    return null
+  }
+}
+
+export function exportBibliography(
+  repo: Repo,
+  projectId: string,
+  sourceIds?: string[] | null,
+  opts?: { includePdfFileField?: boolean }
+): string {
   const sources = signedExportSources(repo, projectId, sourceIds)
   if (sources.length === 0) return '% keine übernommenen Quellen\n'
-  return sources.map(sourceToBibtex).join('\n\n') + '\n'
+  return (
+    sources
+      .map((s) =>
+        sourceToBibtex(
+          s,
+          opts?.includePdfFileField ? { pdfPath: resolveSourcePdfPath(repo, s) } : undefined
+        )
+      )
+      .join('\n\n') + '\n'
+  )
 }
 
 export function exportRis(repo: Repo, projectId: string, sourceIds?: string[] | null): string {
@@ -393,12 +509,7 @@ function parseCrossrefItem(it: Record<string, unknown>): BiblioMeta | null {
   const doi = typeof it.DOI === 'string' ? extractDoi(it.DOI) : null
   if (!doi) return null
   const year = (it.issued as { 'date-parts'?: number[][] } | undefined)?.['date-parts']?.[0]?.[0] ?? null
-  const authors = Array.isArray(it.author)
-    ? (it.author as Array<{ given?: string; family?: string }>)
-        .slice(0, 12)
-        .map((a) => [a.given, a.family].filter(Boolean).join(' '))
-        .filter(Boolean)
-    : []
+  const authors = personNames(it.author)
   const mapped = mapCrossrefType(typeof it.type === 'string' ? it.type : undefined)
   const title = Array.isArray(it.title) ? String(it.title[0] ?? '') : null
   const imprint = imprintFromCrossref(it, mapped.entry_type)
@@ -596,6 +707,11 @@ export const sourceImprintSchema = z.object({
   edition: imprintText.nullable(),
   editors: z.array(z.string().trim().min(1).max(200)).max(12),
   booktitle: imprintText.nullable(),
+  quote_locator: imprintText.nullable().optional(),
+  study_design: z.enum(STUDY_DESIGNS).nullable().optional(),
+  sample_size: z.number().int().min(1).max(100_000_000).nullable().optional(),
+  sample_description: imprintText.nullable().optional(),
+  peer_reviewed: z.enum(PEER_REVIEW_STATUSES).nullable().optional(),
 })
 
 function blankToNull(value: string | null): string | null {
@@ -614,6 +730,13 @@ export function saveSourceImprint(repo: Repo, raw: unknown, actor: string): Sour
       'Trag den Seitenbereich des Artikels oder Beitrags ein, nicht die Fundstelle des Zitats.'
     )
   }
+  if (input.quote_locator && /\bf{1,2}\.?\s*$/i.test(input.quote_locator)) {
+    throw new ServiceError(
+      'imprint_locator',
+      'Fundstelle ohne „f.“ oder „ff.“. Konkrete Seite oder Bereich angeben, zum Beispiel S. 414 oder 414-415.',
+      'Trag die exakte gedruckte Seite des Zitats ein.'
+    )
+  }
   return repo.setSourceImprint(
     source.id,
     {
@@ -629,6 +752,11 @@ export function saveSourceImprint(repo: Repo, raw: unknown, actor: string): Sour
       editors_json: input.editors.length ? JSON.stringify(input.editors) : null,
       booktitle: blankToNull(input.booktitle),
       entry_type: input.entry_type,
+      ...(input.quote_locator !== undefined ? { quote_locator: blankToNull(input.quote_locator) } : {}),
+      ...(input.study_design !== undefined ? { study_design: input.study_design } : {}),
+      ...(input.sample_size !== undefined ? { sample_size: input.sample_size } : {}),
+      ...(input.sample_description !== undefined ? { sample_description: blankToNull(input.sample_description) } : {}),
+      ...(input.peer_reviewed !== undefined ? { peer_reviewed: input.peer_reviewed } : {}),
     },
     actor
   )

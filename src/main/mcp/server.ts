@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { PEER_REVIEW_STATUSES, STUDY_DESIGNS } from '../../shared/types'
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import type { Repo } from '../core/repo'
@@ -7,10 +8,12 @@ import { fetchSourceText } from '../core/enforce/fetchers'
 import {
   ServiceError,
   advanceRound,
+  assignSource,
   computeCoverage,
   linkClaim,
   planResearch,
   recordExclusion,
+  recordExtraction,
   recordReportVersion,
   recordSearch,
   recordSource,
@@ -50,6 +53,7 @@ import { adoptResearchBrief, draftResearchBrief, getResearchBrief } from '../cor
 import { exportBibliography, exportRis, proposeBiblio, searchBiblioForSource } from '../core/services/biblio'
 import { writeWritingPack } from '../core/export/writing-pack'
 import { writeEasyWriting } from '../core/export/easy-writing'
+import { autoSyncLinkedPenwright, syncToPenwright } from '../core/export/penwright'
 import type { Source } from '../../shared/types'
 import { createNote, updateNote } from '../core/services/notes'
 import { listArtifacts } from '../core/services/artifacts'
@@ -733,20 +737,27 @@ export function buildMcpServer(deps: McpDeps): McpServer {
     server,
     'assign_source',
     {
-      title: 'Quelle einer Teilfrage zuordnen',
+      title: 'Quelle einer oder mehreren Teilfragen zuordnen',
       description:
-        'Ordnet eine bereits erfasste Quelle nachträglich einer Teilfrage zu (oder löst die Zuordnung mit sub_question_id=null). ' +
-        'Nötig für Quellen, die vor der Planung erfasst wurden oder als "source_unassigned" in den Lücken auftauchen — ' +
-        'nicht zugeordnete Quellen zählen bei keiner Teilfrage zur Abdeckung.',
+        'Ordnet eine bereits erfasste Quelle einer oder mehreren Teilfragen zu (Many-to-Many). ' +
+        'Ein Grundlagenpaper darf mehrere Teilfragen gleichzeitig abdecken (mode="add" fügt hinzu, ohne bestehende Teilfragen zu löschen; sub_question_ids setzt die vollständige Liste; sub_question_id=null hebt alle Zuordnungen auf).',
       inputSchema: {
         source_id: z.string(),
-        sub_question_id: z.string().nullable().describe('Ziel-Teilfrage, oder null zum Aufheben der Zuordnung'),
+        sub_question_id: z.string().nullable().optional().describe('Ziel-Teilfrage, oder null zum Aufheben der Zuordnung'),
+        sub_question_ids: z.array(z.string()).optional().describe('Optional: mehrere Teilfragen-IDs gleichzeitig setzen oder hinzufügen'),
+        mode: z.enum(['replace', 'add']).optional().describe('add = zu bestehenden Teilfragen hinzufügen; replace (Standard) = ersetzen'),
       },
     },
-    async ({ source_id, sub_question_id }) => {
+    async (args) => {
       try {
-        const src = repo.assignSourceToSubQuestion(source_id, sub_question_id, actor())
-        return ok({ source_id: src.id, sub_question_id: src.sub_question_id, stored: true })
+        const src = assignSource(repo, args, actor())
+        autoSyncLinkedPenwright(repo, src.project_id, actor())
+        return ok({
+          source_id: src.id,
+          sub_question_id: src.sub_question_id,
+          sub_question_ids: src.sub_question_ids ?? [],
+          stored: true,
+        })
       } catch (err) {
         return failFrom(err)
       }
@@ -770,11 +781,16 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         'Die nächste Suche erst nach reflect_search. Mehrfach gefundene Arbeiten stehen oben.',
       inputSchema: {
         project_id: z.string(),
-        query: z.string().min(3).describe('Suchbegriffe, bevorzugt englisch'),
+        query: z.string().min(3).describe('Suchbegriffe (bei deutschen Themen gerne deutsch, und zusätzlich query_en auf Englisch übergeben)'),
+        query_en: z
+          .string()
+          .min(3)
+          .optional()
+          .describe('Optionale englische Fachbegriffe in derselben Suchwelle (z. B. query="Prüfungsangst Selbstwirksamkeit", query_en="test anxiety academic self-efficacy")'),
         backends: z
           .array(z.enum(LITERATURE_BACKENDS))
           .optional()
-          .describe('Standard: openalex, crossref, europepmc, semanticscholar, openaire. arXiv für Preprints dazunehmen.'),
+          .describe('Standard: openalex, crossref, europepmc, semanticscholar, openaire. Optional pubmed (Medizin/Psychologie/MeSH) oder arxiv (Preprints) dazunehmen.'),
         limit: z.number().int().min(1).max(50).optional().describe('Treffer pro Register (Standard 10)'),
         year_from: z.number().int().optional(),
         year_to: z.number().int().optional(),
@@ -1562,19 +1578,55 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         extraction: z.string().min(20).describe('WELCHES Wissen? Konkrete Aussage, keine Titel-Paraphrase'),
         contribution: z.string().min(10).describe('BEITRAG zum Ergebnis'),
         verbatim_quote: z.string().min(20).optional().describe('Nur ohne document_id: wörtliches, unverändertes Exzerpt'),
-        document_id: z.string().optional().describe('ID aus fetch_source'),
-        quote_start: z.number().int().min(0).optional().describe('Startposition im Dokument (Zeichen, absolut)'),
-        quote_end: z.number().int().min(1).optional().describe('Endposition im Dokument (Zeichen, absolut)'),
+        document_id: z.string().optional().describe('ID aus fetch_source / read_document'),
+        quote_start_anchor: z
+          .string()
+          .min(6)
+          .optional()
+          .describe('Empfohlen statt Kopfrechnen: die exakten ersten 3–6 Wörter des Belegsatzes aus dem gelesenen Fenster'),
+        quote_end_anchor: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Die exakten letzten 3–6 Wörter des Belegsatzes — der Server schneidet von quote_start_anchor bis quote_end_anchor exakt aus'),
+        near_offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('Optionaler ungefährer Fenster-Offset bei mehrfach vorkommenden Formulierungen'),
+        quote_start: z.number().int().min(0).optional().describe('Alternative zu Ankern: Startposition im Dokument (Zeichen, absolut)'),
+        quote_end: z.number().int().min(1).optional().describe('Alternative zu Ankern: Endposition im Dokument (Zeichen, absolut)'),
         quote_locator: z
           .string()
           .optional()
-          .describe('Fundstelle, z. B. Abschnitt oder Seite. Deutscher Export: S. 12, englischer: p. 12. Nie f. oder ff., nie eine erfundene Seite.'),
+          .describe('Fundstelle, z. B. Abschnitt oder gedruckte Seite (S. 414). Nie f. oder ff., nie blind die PDF-Blattnummer.'),
         source_kind: z
           .enum(['empirical', 'review', 'textbook', 'grey', 'web'])
           .optional()
           .describe('Quellentyp für Coverage (z. B. empirische Papers laut Brief). Nicht vom Modell erfinden, wenn unklar.'),
+        study_design: z
+          .enum(STUDY_DESIGNS)
+          .optional()
+          .describe('Methodisches Studiendesign laut Volltext (meta_analysis, systematic_review, rct, experimental, longitudinal, cross_sectional, qualitative, theoretical, case_study, other). Nicht raten.'),
+        sample_size: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('Stichprobengröße N laut Methodenteil (nur wenn im gelesenen Text explizit genannt, z. B. 320)'),
+        sample_description: z
+          .string()
+          .max(300)
+          .optional()
+          .describe('Kurze Stichproben-/Setting-Beschreibung aus dem Text, z. B. "N = 320 Studierende, 3 Messzeitpunkte"'),
+        peer_reviewed: z
+          .enum(PEER_REVIEW_STATUSES)
+          .optional()
+          .describe('Peer-Review-Status (yes, preprint, no, unknown); der Server erkennt Journals/Preprints oft automatisch über die DOI.'),
         confidence: confidence.optional(),
         sub_question_id: z.string().optional().describe('Teilfrage aus plan_research. Ohne sie zählt die Quelle bei keiner Abdeckung.'),
+        sub_question_ids: z.array(z.string()).optional().describe('Optional: mehrere Teilfragen aus plan_research, wenn das Paper mehrere Facetten belegt.'),
         accessed_at: z.string().optional().describe('ISO-Zeitpunkt (Standard: jetzt)'),
         doi: z.string().optional().describe('Falls bekannt; sonst zieht der Server sie aus der URL und Crossref nach.'),
       },
@@ -1592,8 +1644,13 @@ export function buildMcpServer(deps: McpDeps): McpServer {
           duplicate_warning: res.duplicate_warning,
           review_status: res.review_status,
           sub_question_id: res.source.sub_question_id,
+          sub_question_ids: res.source.sub_question_ids ?? [],
           citekey: res.source.citekey,
           doi: res.source.doi,
+          is_retracted: res.source.is_retracted === 1,
+          retraction_note: res.source.retraction_note ?? null,
+          study_design: res.source.study_design ?? null,
+          sample_size: res.source.sample_size ?? null,
           carrier_id: res.source.carrier_id,
           context_id: res.source.context_id,
           checks: res.checks,
@@ -1612,19 +1669,35 @@ export function buildMcpServer(deps: McpDeps): McpServer {
       title: 'Wissensextraktion protokollieren',
       description:
         'Bindet eine EINZELNE weitere Wissensextraktion an eine bereits erfasste Quelle (feiner als add_source). ' +
-        'Erst frei begründen (reasoning_freetext), dann den extrahierten Fakt und das wörtliche Belegzitat angeben.',
+        'Bevorzugt quote_start + quote_end auf das Dokument der Quelle angeben — der Server schneidet das Zitat selbst aus. ' +
+        'Wird verbatim_quote übergeben, prüft der Server deterministisch gegen den gespeicherten Quelltext und lehnt erfundene/paraphrasierte Zitate ab. ' +
+        'Optional kann sub_question_id übergeben werden, wenn diese Stelle eine weitere Teilfrage mit abdeckt.',
       inputSchema: {
         source_id: z.string(),
         reasoning_freetext: z.string().min(20).describe('Freitext-Begründung ZUERST: Warum ist diese Stelle relevant, wie interpretierst du sie?'),
         extracted_fact: z.string().min(10).describe('Der extrahierte Fakt/die Aussage, präzise formuliert'),
-        verbatim_quote: z.string().min(20).describe('Wörtliches Exzerpt, das den Fakt belegt'),
+        document_id: z.string().optional().describe('Optional: Dokument-ID der Quelle (wird automatisch von der Quelle übernommen, wenn weggelassen)'),
+        quote_start_anchor: z.string().min(6).optional().describe('Empfohlen: die exakten ersten 3–6 Wörter des Satzes im Dokument'),
+        quote_end_anchor: z.string().min(1).optional().describe('Die exakten letzten 3–6 Wörter des Satzes im Dokument'),
+        near_offset: z.number().int().min(0).optional().describe('Optionaler ungefährer Offset bei mehrfach vorkommenden Formulierungen'),
+        quote_start: z.number().int().min(0).optional().describe('Alternative zu Ankern: Startposition im gespeicherten Dokument'),
+        quote_end: z.number().int().min(1).optional().describe('Alternative zu Ankern: Endposition im gespeicherten Dokument'),
+        verbatim_quote: z.string().min(20).optional().describe('Nur falls keine Anker/Offsets angegeben: exaktes Zitat aus dem Quelltext'),
         quote_locator: z.string().optional(),
+        sub_question_id: z.string().optional().describe('Optional: zusätzliche Teilfrage, die durch diese Stelle mit abgedeckt wird'),
       },
     },
     async (args) => {
       try {
-        const ext = repo.addExtraction({ ...args, quote_locator: args.quote_locator ?? null, actor: actor() })
-        return ok({ extraction_id: ext.id, stored: true })
+        const res = recordExtraction(repo, args, actor())
+        autoSyncLinkedPenwright(repo, res.source.project_id, actor())
+        return ok({
+          extraction_id: res.extraction.id,
+          stored: true,
+          method: res.method,
+          sub_question_ids: res.source.sub_question_ids ?? [],
+          next_action: res.hint,
+        })
       } catch (err) {
         return failFrom(err)
       }
@@ -1639,7 +1712,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
       title: 'Aussage mit Quelle verknüpfen',
       description:
         'Verknüpft eine Aussage (Claim) des Berichts mit einer Quelle + Belegstelle (many-to-many). ' +
-        'Falls der Claim noch nicht existiert, gib claim_text an — er wird angelegt. ' +
+        'Bevorzugt quote_start + quote_end im Dokument der Quelle angeben (Server schneidet selbst) oder einen wörtlichen Ausschnitt aus dem gespeicherten Quelltext / Belegzitat der Quelle. Erfundene Zitate lehnt der Server ab. ' +
         'support_type ehrlich wählen: contrasts für widersprechende Quellen ist ausdrücklich erwünscht.',
       inputSchema: {
         project_id: z.string(),
@@ -1647,7 +1720,13 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         claim_text: z.string().optional().describe('Text des Claims, falls neu anzulegen'),
         report_section: z.string().optional().describe('Berichtsabschnitt, zu dem der Claim gehört'),
         source_id: z.string(),
-        quote_span: z.string().min(10).describe('Wörtliche Belegstelle in der Quelle für GENAU diese Aussage'),
+        document_id: z.string().optional().describe('Optional: Dokument-ID der Quelle'),
+        quote_start_anchor: z.string().min(6).optional().describe('Empfohlen: die exakten ersten 3–6 Wörter der Belegstelle im Dokument'),
+        quote_end_anchor: z.string().min(1).optional().describe('Die exakten letzten 3–6 Wörter der Belegstelle im Dokument'),
+        near_offset: z.number().int().min(0).optional().describe('Optionaler ungefährer Offset im Dokument'),
+        quote_start: z.number().int().min(0).optional().describe('Alternative zu Ankern: Startposition im gespeicherten Dokument'),
+        quote_end: z.number().int().min(1).optional().describe('Alternative zu Ankern: Endposition im gespeicherten Dokument'),
+        quote_span: z.string().min(10).optional().describe('Wörtliche Belegstelle in der Quelle (optional, wenn Anker oder Offsets angegeben)'),
         support_type: z.enum(['supports', 'contrasts', 'mentions']),
         confidence: confidence.optional(),
       },
@@ -1655,6 +1734,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
     async (args) => {
       try {
         const { claim_id, link } = linkClaim(repo, args, actor())
+        autoSyncLinkedPenwright(repo, args.project_id, actor())
         return ok({ claim_id, link_id: link.id, verification_status: link.verification_status })
       } catch (err) {
         return failFrom(err)
@@ -1695,6 +1775,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
     async (args) => {
       try {
         const { version, coverage } = recordReportVersion(repo, args, actor())
+        autoSyncLinkedPenwright(repo, args.project_id, actor())
         return ok({
           version_id: version.id,
           snapshot_hash: version.snapshot_hash,
@@ -1813,6 +1894,35 @@ export function buildMcpServer(deps: McpDeps): McpServer {
           ...result,
           next_action:
             'Ordner in Easy Writing öffnen. Den Artikel in index.mdx oder den Paper-Kapiteln schreiben. research.mdx beim Export abwählen.',
+        })
+      } catch (err) {
+        return failFrom(err)
+      }
+    }
+  )
+
+  defineTool(
+    server,
+    'sync_to_penwright',
+    {
+      title: 'Mit Penwright-Projekt synchronisieren (ohne Zotero)',
+      description:
+        'Synchronisiert alle übernommenen Quellen (human_signed) direkt in ein Penwright-Projekt: ' +
+        'mergt references.bib inklusive direktem PDF-Link (file-Feld ohne Dateiduplikat), stellt #bibliography in main.typ sicher ' +
+        'und aktualisiert apropos-dossier.md (übernommene Quellen mit @citekey[S. X], Claims, Zitate und Tabus). ' +
+        'Ist bereits ein penwright_dir am Projekt hinterlegt, ist out_dir optional.',
+      inputSchema: {
+        project_id: z.string(),
+        out_dir: z.string().optional().describe('Pfad zum Penwright-Projektordner; optional, wenn schon verknüpft.'),
+      },
+    },
+    async (args) => {
+      try {
+        const result = syncToPenwright(repo, args, actor())
+        return ok({
+          ...result,
+          next_action:
+            'Im Penwright-Projekt direkt mit @citekey oder @citekey[S. 12] zitieren. Quell-PDFs bleiben in apROPos verlinkt; apropos-dossier.md enthält die geprüften Aussagen.',
         })
       } catch (err) {
         return failFrom(err)

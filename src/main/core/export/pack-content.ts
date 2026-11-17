@@ -1,8 +1,23 @@
 import type { Repo } from '../repo'
 import type { Claim, ProjectState, Source, VisualGraph } from '../../../shared/types'
+import { resolveCitedPage } from '../../../shared/page-offset'
 import { ServiceError } from '../services/research'
 import { getVisualVersion, buildVisualGraph } from '../services/visual'
 import { citeMarker, rewriteCiteMarkers, type LocatorStyle } from '../services/biblio'
+
+function sourceWithResolvedLocator(state: ProjectState, src: Source): Source {
+  if (src.quote_locator?.trim() || !src.document_id) return src
+  const docMeta = state.documents.find((d) => d.id === src.document_id)
+  const resolved = resolveCitedPage({
+    quoteLocator: src.quote_locator,
+    quoteStart: src.quote_start,
+    quoteEnd: src.quote_end,
+    pageStarts: docMeta?.page_starts ?? null,
+    pageLabels: docMeta?.page_labels ?? null,
+    workPages: src.pages,
+  })
+  return resolved.citedPage ? { ...src, quote_locator: resolved.citedPage } : src
+}
 
 export interface WritingScope {
   state: ProjectState
@@ -113,7 +128,8 @@ export function renderClaimsMd(
     for (const link of links) {
       const src = sources.find((s) => s.id === link.source_id)
       const idx = src ? sources.indexOf(src) + 1 : undefined
-      lines.push(`- ${src ? citeMarker(src, idx, true, style) : '[S?]'} ${link.support_type} · ${link.verification_status}`)
+      const resolvedSrc = src ? sourceWithResolvedLocator(state, src) : undefined
+      lines.push(`- ${resolvedSrc ? citeMarker(resolvedSrc, idx, true, style) : '[S?]'} ${link.support_type} · ${link.verification_status}`)
       lines.push(`  > ${link.quote_span}`)
     }
     lines.push('')
@@ -128,6 +144,15 @@ export function renderDoNotClaim(state: ProjectState, sources: Source[]): string
     lines.push('## Tabus aus dem Brief')
     lines.push('')
     lines.push(brief.taboos)
+    lines.push('')
+  }
+  const retracted = state.sources.filter((s) => s.is_retracted === 1 && s.review_status !== 'rejected')
+  if (retracted.length) {
+    lines.push('## Zurückgezogene Publikationen (RETRACTED — niemals zitieren!)')
+    lines.push('')
+    for (const s of retracted) {
+      lines.push(`- **${s.title}**${s.citekey ? ` (\`${s.citekey}\`)` : ''}: ${s.retraction_note ?? 'Publikation wurde widerrufen.'}`)
+    }
     lines.push('')
   }
   const pending = sources.filter((s) => s.review_status === 'pending' || s.quote_verified !== 1)
@@ -173,13 +198,14 @@ export function renderBericht(
   const bound = visualVersionId
     ? [...state.reportVersions].reverse().find((v) => v.visual_version_id === visualVersionId)
     : [...state.reportVersions].reverse().find((v) => v.mark_scope === 1)
-  if (bound) return rewriteCiteMarkers(bound.content_markdown, sources, style)
+  const enrichedSources = sources.map((s) => sourceWithResolvedLocator(state, s))
+  if (bound) return rewriteCiteMarkers(bound.content_markdown, enrichedSources, style)
   const lines = ['# Bericht dieser Sicht', '', '_Kein an diese Sicht gebundener Bericht — Aussagen aus der Karte:_', '']
   for (const c of claims) {
     const links = state.links.filter((l) => l.claim_id === c.id && l.support_type === 'supports')
     const markers = links
       .map((l) => {
-        const s = sources.find((x) => x.id === l.source_id)
+        const s = enrichedSources.find((x) => x.id === l.source_id)
         return s ? citeMarker(s, undefined, true, style) : null
       })
       .filter(Boolean)

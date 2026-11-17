@@ -11,6 +11,43 @@ export type BriefDeliverable = 'blog' | 'academic' | 'both'
 export type BriefDiscipline = 'psychology' | 'general'
 export type SourceKind = 'empirical' | 'review' | 'textbook' | 'grey' | 'web'
 export type BibEntryType = 'article' | 'book' | 'inproceedings' | 'misc'
+
+export const STUDY_DESIGNS = [
+  'meta_analysis',
+  'systematic_review',
+  'rct',
+  'experimental',
+  'longitudinal',
+  'cross_sectional',
+  'qualitative',
+  'theoretical',
+  'case_study',
+  'other',
+] as const
+export type StudyDesign = (typeof STUDY_DESIGNS)[number]
+
+export const PEER_REVIEW_STATUSES = ['yes', 'preprint', 'no', 'unknown'] as const
+export type PeerReviewStatus = (typeof PEER_REVIEW_STATUSES)[number]
+
+export const STUDY_DESIGN_LABELS: Record<StudyDesign, string> = {
+  meta_analysis: 'Meta-Analyse',
+  systematic_review: 'Systematic Review',
+  rct: 'RCT',
+  experimental: 'Experimentell',
+  longitudinal: 'Längsschnitt',
+  cross_sectional: 'Querschnitt',
+  qualitative: 'Qualitativ',
+  theoretical: 'Theorie / Überblick',
+  case_study: 'Fallstudie',
+  other: 'Sonstiges',
+}
+
+export const PEER_REVIEW_LABELS: Record<PeerReviewStatus, string> = {
+  yes: 'Peer-Reviewed',
+  preprint: 'Preprint',
+  no: 'Ohne Peer-Review',
+  unknown: 'Unbekannt',
+}
 export type SubQuestionStatus = 'open' | 'covered' | 'dropped'
 export type SupportType = 'supports' | 'contrasts' | 'mentions'
 export type VerificationStatus = 'pending' | 'supported' | 'partial' | 'unsupported' | 'source_unreachable'
@@ -28,6 +65,8 @@ export interface Project {
   policy_preset: string | null
   /** Absoluter Pfad zum Easy-Writing-Ordner nach dem ersten Export; sonst null. */
   easy_writing_dir: string | null
+  /** Absoluter Pfad zum verknüpften Penwright-Projektordner; sonst null. */
+  penwright_dir?: string | null
   /**
    * Nur Notebook: lebendige Kopplung an ein Research-Projekt.
    * Der Korpus wird dort gelesen, nicht kopiert. Research: immer null.
@@ -54,8 +93,10 @@ export interface Source {
   url_resolved: 0 | 1 | null
   review_status: ReviewStatus
   confidence: ConfidenceLevel | null
-  /** Welche Teilfrage beantwortet diese Quelle? null = nicht zugeordnet (zählt als Lücke). */
+  /** Welche Teilfrage beantwortet diese Quelle primär? null = nicht zugeordnet (zählt als Lücke). */
   sub_question_id: string | null
+  /** Alle Teilfragen, die diese Quelle abdeckt (Many-to-Many, Schema v23). */
+  sub_question_ids?: string[]
   /** Gesetzt, wenn das Zitat per Offset aus einem selbst abgerufenen Dokument stammt. */
   document_id: string | null
   quote_start: number | null
@@ -79,11 +120,26 @@ export interface Source {
   citekey: string | null
   /** Semantik der Quelle (Schema v10) — steuert Coverage, nicht Wahrheit. */
   source_kind: SourceKind | null
+  /** Methodische Evidenz-Klassifikation & Retraction-Guard (Schema v24). */
+  study_design?: StudyDesign | null
+  sample_size?: number | null
+  sample_description?: string | null
+  peer_reviewed?: PeerReviewStatus | null
+  is_retracted?: 0 | 1
+  retraction_note?: string | null
   /** Fundstelle (Work ↔ Landing ↔ Träger). */
   context_id: string | null
   carrier_id: string | null
   created_at: string
   created_by: string
+}
+
+export function sourceSubQuestionIds(
+  source: Pick<Source, 'sub_question_id' | 'sub_question_ids'>
+): string[] {
+  if (source.sub_question_ids && source.sub_question_ids.length > 0) return source.sub_question_ids
+  if (source.sub_question_id) return [source.sub_question_id]
+  return []
 }
 
 export type BiblioSuggestionStatus = 'pending' | 'accepted' | 'rejected'
@@ -222,7 +278,7 @@ export interface DocumentSearchHit {
   url: string
   origin: DocumentOrigin
   char_len: number
-  matches: Array<{ start: number; end: number; snippet: string }>
+  matches: Array<{ start: number; end: number; snippet: string; matched_terms?: number }>
 }
 
 /** Von der App selbst abgerufener oder hochgeladener Quelltext — Grundlage für Offset-Zitate. */
@@ -240,8 +296,12 @@ export interface FetchedDocument {
   status: DocumentStatus
   origin: DocumentOrigin
   filename: string | null
+  /** Absoluter Pfad einer verknüpften Datei außerhalb der Inbox (z. B. Zotero-PDF ohne Kopie). */
+  external_path?: string | null
   /** Zeichenoffset des ersten Zeichens je PDF-Seite (0-basiert). null = kein Seitenumbruch bekannt. */
   page_starts: number[] | null
+  /** Eingebettete Druckseitenzahlen der PDF (z. B. ["Cover", "412", "413"]). null = keine PDF-Page-Labels. */
+  page_labels?: string[] | null
   /**
    * Gesetzt, solange der Volltext fehlt (Paywall/Campus). Status bleibt `open`.
    * Nach dem Nachlegen der PDF wird das Feld geleert — URL/DOI bleiben.
@@ -333,6 +393,9 @@ export interface Extraction {
   extracted_fact: string
   verbatim_quote: string
   quote_locator: string | null
+  document_id?: string | null
+  quote_start?: number | null
+  quote_end?: number | null
   created_at: string
 }
 
@@ -349,6 +412,9 @@ export interface ClaimSourceLink {
   claim_id: string
   source_id: string
   quote_span: string
+  document_id?: string | null
+  quote_start?: number | null
+  quote_end?: number | null
   support_type: SupportType
   verification_status: VerificationStatus
   confidence: ConfidenceLevel | null
@@ -467,6 +533,8 @@ export interface ScreeningCandidate {
   abstract: string | null
   cited_by_count: number | null
   is_open_access: boolean | null
+  is_retracted?: boolean
+  retraction_note?: string | null
   found_via: string[]
   query: string | null
   search_log_id: string | null
@@ -635,6 +703,7 @@ export type CoverageGapKind =
   | 'no_plan'
   | 'subquestion_uncovered'
   | 'subquestion_unverified'
+  | 'source_retracted'
   | 'source_unassigned'
   | 'source_quote_failed'
   | 'source_quote_unchecked'
@@ -860,6 +929,7 @@ export interface DocumentOpenInfo {
   file_exists: boolean
   origin: DocumentOrigin
   page_starts: number[] | null
+  page_labels?: string[] | null
 }
 
 /** Ergebnis eines deterministischen Re-Verify-Laufs (Ebene 1). */

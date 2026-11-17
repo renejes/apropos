@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDb, type DB } from '../db'
 import { Repo } from '../repo'
-import { searchLiterature, snowballLiterature } from './literature'
+import { formatQueryForBackend, searchLiterature, snowballLiterature } from './literature'
 import { requireSearchReflection, ServiceError } from './research'
 import { adoptMinimalBrief, adoptResearchBrief, MINIMAL_BRIEF_INPUT } from './brief'
 
@@ -435,5 +435,78 @@ describe('Literatursuche über offene Register', () => {
     expect(repo.listSources(projectId)).toHaveLength(1)
     expect(repo.listScreeningCandidates(projectId)).toHaveLength(2)
     expect(() => requireSearchReflection(repo, projectId)).toThrow(/Lage/)
+  })
+
+  it('bereitet Suchanfragen API-gerecht je Register auf (Audit 2.4)', () => {
+    const raw = '("self-efficacy" OR confidence) AND exam-anxiety'
+    expect(formatQueryForBackend(raw, 'crossref')).toBe('"self-efficacy" confidence exam-anxiety')
+    expect(formatQueryForBackend(raw, 'semanticscholar')).toBe('"self efficacy" confidence exam anxiety')
+    expect(formatQueryForBackend('"test anxiety" coping', 'arxiv')).toBe('all:"test anxiety" AND all:coping')
+    expect(formatQueryForBackend(raw, 'pubmed')).toBe(raw)
+    expect(formatQueryForBackend(raw, 'openalex')).toBe(raw)
+  })
+
+  it('fragt PubMed über NCBI E-Utilities ab und löst PMC-Open-Access-PDFs auf (Audit 2.4)', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      const u = String(url)
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) })
+      if (u.includes('esearch.fcgi')) {
+        expect(u).toContain('2018%3A2024%5Bdp%5D')
+        return json({ esearchresult: { idlist: ['33445566'] } })
+      }
+      if (u.includes('esummary.fcgi')) {
+        return json({
+          result: {
+            uids: ['33445566'],
+            '33445566': {
+              title: 'Academic self-efficacy buffers exam anxiety in medical students.',
+              authors: [{ name: 'Mueller H' }, { name: 'van Dijk TA' }],
+              pubdate: '2022 Oct',
+              fulljournalname: 'Medical Education',
+              articleids: [
+                { idtype: 'doi', value: '10.1111/medu.14999' },
+                { idtype: 'pmc', value: 'PMC9876543' },
+              ],
+            },
+          },
+        })
+      }
+      throw new Error('unerwartete URL: ' + u)
+    })
+
+    const res = await search({ backends: ['pubmed'], year_from: 2018, year_to: 2024 })
+    expect(res.total).toBe(1)
+    expect(res.hits[0]).toMatchObject({
+      title: 'Academic self-efficacy buffers exam anxiety in medical students',
+      year: 2022,
+      doi: '10.1111/medu.14999',
+      venue: 'Medical Education',
+      is_open_access: true,
+      oa_url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9876543/pdf/',
+      found_via: ['pubmed'],
+    })
+  })
+
+  it('bündelt deutsche query und englische query_en in einer gemeinsamen Suchwelle (Audit 2.4)', async () => {
+    const seenQueries: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      const u = String(url)
+      const q = new URL(u).searchParams.get('search') ?? ''
+      seenQueries.push(q)
+      const body = q.includes('Prüfungsangst')
+        ? { results: [openAlexWork({ display_name: 'Prüfungsangst im Studium', doi: '10.1000/de-studie' })] }
+        : { results: [openAlexWork({ display_name: 'Test Anxiety in Higher Education', doi: '10.1000/en-study' })] }
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }
+    })
+
+    const res = await search({
+      backends: ['openalex'],
+      query: 'Prüfungsangst Selbstwirksamkeit',
+      query_en: 'test anxiety academic self-efficacy',
+    })
+    expect(seenQueries).toEqual(['Prüfungsangst Selbstwirksamkeit', 'test anxiety academic self-efficacy'])
+    expect(res.total).toBe(2)
+    expect(res.search_log_ids).toHaveLength(2)
+    expect(res.hint).toContain('zweisprachig')
   })
 })

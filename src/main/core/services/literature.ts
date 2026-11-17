@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Repo } from '../repo'
 import { extractDoi } from '../enforce/fetchers'
+import { detectCrossrefRetraction, detectTitleRetraction } from './biblio'
 import { ServiceError, requireAdoptedBrief, requireSearchReflection, FETCH_PICK_HINT } from './research'
 import { contactUserAgent, resolveContactEmail } from '../contact-email'
 
@@ -24,10 +25,18 @@ import { contactUserAgent, resolveContactEmail } from '../contact-email'
 const TIMEOUT_MS = 12_000
 const S2_API_KEY = process.env.S2_API_KEY?.trim() || process.env.SEMANTIC_SCHOLAR_API_KEY?.trim() || ''
 
-export const LITERATURE_BACKENDS = ['openalex', 'crossref', 'europepmc', 'semanticscholar', 'openaire', 'arxiv'] as const
+export const LITERATURE_BACKENDS = [
+  'openalex',
+  'crossref',
+  'europepmc',
+  'pubmed',
+  'semanticscholar',
+  'openaire',
+  'arxiv',
+] as const
 export type LiteratureBackend = (typeof LITERATURE_BACKENDS)[number]
 
-/** Standard: offene Register. arXiv nur, wenn der Aufruf es setzt. */
+/** Standard: offene Universalregister. pubmed (MeSH/Medizin/Psychologie) und arxiv nur, wenn der Aufruf sie setzt. */
 export const DEFAULT_LITERATURE_BACKENDS: LiteratureBackend[] = [
   'openalex',
   'crossref',
@@ -49,6 +58,8 @@ export interface LiteratureGraphEdge {
 export const literatureInputSchema = z.object({
   project_id: z.string().min(1),
   query: z.string().min(3),
+  /** Optionale englische Parallel-Query in derselben Suchwelle (für deutschsprachige Arbeiten). */
+  query_en: z.string().min(3).optional(),
   backends: z.array(z.enum(LITERATURE_BACKENDS)).optional(),
   limit: z.number().int().min(1).max(50).optional(),
   year_from: z.number().int().min(1500).max(2100).optional(),
@@ -70,6 +81,8 @@ export interface LiteratureHit {
   abstract: string | null
   cited_by_count: number | null
   is_open_access: boolean | null
+  is_retracted?: boolean
+  retraction_note?: string | null
   found_via: LiteratureBackend[]
   graph_edges?: LiteratureGraphEdge[]
 }
@@ -151,14 +164,74 @@ function preferLanding(...candidates: Array<string | null | undefined>): string 
   return list.find((u) => !looksLikePdfUrl(u)) ?? list[0] ?? null
 }
 
+/**
+ * Übersetzt eine Suchanfrage in das Format, das das jeweilige Register tatsächlich versteht:
+ * - Crossref & Semantic Scholar kennen kein Boole'sches AND/OR/NOT — Großbuchstaben-"AND"/"OR"
+ *   würden dort als buchstäbliche Titelwörter gesucht und verschlechtern das Ranking massiv.
+ * - arXiv benötigt explizite `all:`-Präfixe mit `AND`, sonst wird die gesamte Zeile als starre Phrase geparst.
+ * - OpenAlex, Europe PMC, PubMed und OpenAIRE unterstützen Boole'sche Syntax und Phrasen direkt.
+ */
+export function formatQueryForBackend(rawQuery: string, backend: LiteratureBackend): string {
+  const q = rawQuery.trim()
+  switch (backend) {
+    case 'crossref':
+      return q
+        .replace(/[()]/g, ' ')
+        .replace(/\b(?:AND|OR|NOT)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    case 'semanticscholar':
+      return q
+        .replace(/[()]/g, ' ')
+        .replace(/\b(?:AND|OR|NOT)\b/g, ' ')
+        .replace(/-/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    case 'arxiv': {
+      if (/\b(?:all|ti|au|abs|cat):/i.test(q)) return q
+      const parts: string[] = []
+      const tokenRe = /"([^"]+)"|(\S+)/g
+      let m: RegExpExecArray | null
+      while ((m = tokenRe.exec(q)) !== null) {
+        if (m[1]) {
+          const phrase = m[1].trim()
+          if (phrase) parts.push(`all:"${phrase}"`)
+        } else if (m[2]) {
+          const word = m[2].replace(/^[()]+|[()]+$/g, '').trim()
+          if (!word || /^(?:AND|OR|ANDNOT|NOT)$/i.test(word)) continue
+          parts.push(`all:${word}`)
+        }
+      }
+      return parts.length > 0 ? parts.join(' AND ') : `all:${q}`
+    }
+    case 'openalex':
+    case 'europepmc':
+    case 'pubmed':
+    case 'openaire':
+      return q
+    default: {
+      const _never: never = backend
+      return _never
+    }
+  }
+}
+
+export function looksGermanQuery(q: string): boolean {
+  if (/[äöüßÄÖÜ]/.test(q)) return true
+  return /\b\w+(?:ung|keit|heit|schaft|psychologie|studie|arbeit|forschung|prüfung|verhalten)\b/i.test(q)
+}
+
 // ------------------------------------------------------------------ Backends
 
 function mapOpenAlexWork(w: Record<string, any>): LiteratureHit {
   const doi = cleanDoi(w.doi)
   const landing = w.primary_location?.landing_page_url ?? w.best_oa_location?.landing_page_url ?? null
   const oa = w.open_access?.oa_url ?? w.best_oa_location?.pdf_url ?? null
+  const title = String(w.display_name ?? w.title ?? '(ohne Titel)')
+  const retractionNote =
+    w.is_retracted === true ? 'Zurückgezogen laut OpenAlex (is_retracted=true).' : detectTitleRetraction(title)
   return {
-    title: String(w.display_name ?? w.title ?? '(ohne Titel)'),
+    title,
     authors: (w.authorships ?? []).slice(0, 12).map((a: any) => String(a?.author?.display_name ?? '')).filter(Boolean),
     year: typeof w.publication_year === 'number' ? w.publication_year : null,
     doi,
@@ -168,17 +241,19 @@ function mapOpenAlexWork(w: Record<string, any>): LiteratureHit {
     abstract: fromInvertedIndex(w.abstract_inverted_index),
     cited_by_count: typeof w.cited_by_count === 'number' ? w.cited_by_count : null,
     is_open_access: w.open_access?.is_oa ?? null,
+    ...(retractionNote ? { is_retracted: true, retraction_note: retractionNote } : {}),
     found_via: ['openalex'],
   }
 }
 
 async function searchOpenAlex(q: string, limit: number, o: { yearFrom?: number; yearTo?: number; oaOnly?: boolean }): Promise<LiteratureHit[]> {
+  const formatted = formatQueryForBackend(q, 'openalex')
   const filters: string[] = []
   if (o.yearFrom) filters.push(`from_publication_date:${o.yearFrom}-01-01`)
   if (o.yearTo) filters.push(`to_publication_date:${o.yearTo}-12-31`)
   if (o.oaOnly) filters.push('is_oa:true')
   const url =
-    `https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=${limit}` +
+    `https://api.openalex.org/works?search=${encodeURIComponent(formatted)}&per-page=${limit}` +
     (filters.length ? `&filter=${encodeURIComponent(filters.join(','))}` : '') +
     `&mailto=${encodeURIComponent(resolveContactEmail())}`
 
@@ -187,11 +262,12 @@ async function searchOpenAlex(q: string, limit: number, o: { yearFrom?: number; 
 }
 
 async function searchCrossref(q: string, limit: number, o: { yearFrom?: number; yearTo?: number }): Promise<LiteratureHit[]> {
+  const formatted = formatQueryForBackend(q, 'crossref')
   const filters: string[] = []
   if (o.yearFrom) filters.push(`from-pub-date:${o.yearFrom}-01-01`)
   if (o.yearTo) filters.push(`until-pub-date:${o.yearTo}-12-31`)
   const url =
-    `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=${limit}` +
+    `https://api.crossref.org/works?query=${encodeURIComponent(formatted)}&rows=${limit}` +
     (filters.length ? `&filter=${encodeURIComponent(filters.join(','))}` : '') +
     `&mailto=${encodeURIComponent(resolveContactEmail())}`
 
@@ -199,8 +275,10 @@ async function searchCrossref(q: string, limit: number, o: { yearFrom?: number; 
   return (data.message?.items ?? []).map((it) => {
     const doi = cleanDoi(it.DOI)
     const year = it.issued?.['date-parts']?.[0]?.[0] ?? null
+    const title = Array.isArray(it.title) ? String(it.title[0] ?? '(ohne Titel)') : '(ohne Titel)'
+    const retractionNote = detectCrossrefRetraction(it, title)
     return {
-      title: Array.isArray(it.title) ? String(it.title[0] ?? '(ohne Titel)') : '(ohne Titel)',
+      title,
       authors: (it.author ?? [])
         .slice(0, 12)
         .map((a: any) => [a?.given, a?.family].filter(Boolean).join(' '))
@@ -213,6 +291,7 @@ async function searchCrossref(q: string, limit: number, o: { yearFrom?: number; 
       abstract: stripTags(it.abstract),
       cited_by_count: typeof it['is-referenced-by-count'] === 'number' ? it['is-referenced-by-count'] : null,
       is_open_access: null,
+      ...(retractionNote ? { is_retracted: true, retraction_note: retractionNote } : {}),
       found_via: ['crossref'] as LiteratureBackend[],
     }
   })
@@ -232,8 +311,14 @@ async function searchEuropePmc(q: string, limit: number, o: { yearFrom?: number;
     const full = (r.fullTextUrlList?.fullTextUrl ?? []).find((u: any) => u?.availability === 'Open access') ?? null
     const oa = full?.url ?? (r.isOpenAccess === 'Y' && r.pmcid ? `https://europepmc.org/article/PMC/${r.pmcid}` : null)
     const landing = r.pmcid ? `https://europepmc.org/article/PMC/${r.pmcid}` : null
+    const title = String(r.title ?? '(ohne Titel)')
+    const pubTypes = Array.isArray(r.pubTypeList?.pubType) ? (r.pubTypeList.pubType as string[]) : []
+    const epmcRetracted = pubTypes.some((pt) => /retracted publication/i.test(String(pt)))
+    const retractionNote = epmcRetracted
+      ? 'Zurückgezogen laut Europe PMC (Retracted Publication).'
+      : detectTitleRetraction(title)
     return {
-      title: String(r.title ?? '(ohne Titel)'),
+      title,
       authors: typeof r.authorString === 'string' ? r.authorString.split(/,\s*/).slice(0, 12) : [],
       year: r.pubYear ? Number(r.pubYear) : null,
       doi,
@@ -243,13 +328,81 @@ async function searchEuropePmc(q: string, limit: number, o: { yearFrom?: number;
       abstract: stripTags(r.abstractText),
       cited_by_count: typeof r.citedByCount === 'number' ? r.citedByCount : null,
       is_open_access: r.isOpenAccess === 'Y',
+      ...(retractionNote ? { is_retracted: true, retraction_note: retractionNote } : {}),
       found_via: ['europepmc'] as LiteratureBackend[],
     }
   })
 }
 
+async function searchPubMed(
+  q: string,
+  limit: number,
+  o: { yearFrom?: number; yearTo?: number; oaOnly?: boolean }
+): Promise<LiteratureHit[]> {
+  let term = formatQueryForBackend(q, 'pubmed')
+  if (o.yearFrom || o.yearTo) {
+    term = `(${term}) AND (${o.yearFrom ?? 1500}:${o.yearTo ?? 2100}[dp])`
+  }
+  if (o.oaOnly) {
+    term = `(${term}) AND "loattrfree full text"[sb]`
+  }
+  const mail = encodeURIComponent(resolveContactEmail())
+  const searchUrl =
+    `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&sort=relevance` +
+    `&retmax=${limit}&term=${encodeURIComponent(term)}&tool=apropos&email=${mail}`
+  const searchData = (await getJson(searchUrl)) as { esearchresult?: { idlist?: string[] } }
+  const ids = (searchData.esearchresult?.idlist ?? []).filter((id) => /^\d+$/.test(id)).slice(0, limit)
+  if (ids.length === 0) return []
+
+  const summaryUrl =
+    `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json` +
+    `&id=${encodeURIComponent(ids.join(','))}&tool=apropos&email=${mail}`
+  const summaryData = (await getJson(summaryUrl)) as { result?: Record<string, any> }
+  const result = summaryData.result ?? {}
+
+  const hits: LiteratureHit[] = []
+  for (const pmid of ids) {
+    const rec = result[pmid]
+    if (!rec || typeof rec !== 'object') continue
+    const articleIds = Array.isArray(rec.articleids) ? (rec.articleids as Array<{ idtype?: string; value?: string }>) : []
+    const doiRaw = articleIds.find((a) => a?.idtype === 'doi')?.value ?? null
+    const pmcidRaw = articleIds.find((a) => a?.idtype === 'pmc')?.value ?? null
+    const pmcid = pmcidRaw && /^PMC\d+$/i.test(pmcidRaw.trim()) ? pmcidRaw.trim().toUpperCase() : null
+    const doi = cleanDoi(doiRaw)
+    const pubDate = typeof rec.pubdate === 'string' ? rec.pubdate : ''
+    const yearMatch = pubDate.match(/\b(1[89]\d{2}|20\d{2})\b/)
+    const year = yearMatch ? Number(yearMatch[1]) : null
+    const landing = `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`
+    const oa = pmcid ? `https://pmc.ncbi.nlm.nih.gov/articles/${pmcid}/pdf/` : null
+    const venue =
+      (typeof rec.fulljournalname === 'string' && rec.fulljournalname.trim()) ||
+      (typeof rec.source === 'string' && rec.source.trim()) ||
+      null
+    hits.push({
+      title: stripTags(rec.title)?.replace(/\.$/, '') ?? '(ohne Titel)',
+      authors: Array.isArray(rec.authors)
+        ? rec.authors
+            .slice(0, 12)
+            .map((a: { name?: string }) => String(a?.name ?? '').trim())
+            .filter(Boolean)
+        : [],
+      year,
+      doi,
+      url: preferLanding(doi ? `https://doi.org/${doi}` : null, landing, oa),
+      oa_url: oa,
+      venue,
+      abstract: null,
+      cited_by_count: null,
+      is_open_access: pmcid ? true : null,
+      found_via: ['pubmed'],
+    })
+  }
+  return hits
+}
+
 async function searchArxiv(q: string, limit: number): Promise<LiteratureHit[]> {
-  const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q)}&max_results=${limit}`
+  const formatted = formatQueryForBackend(q, 'arxiv')
+  const url = `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(formatted)}&max_results=${limit}`
   const xml = await getText(url)
   const entries = xml.split('<entry>').slice(1)
   return entries.map((e) => {
@@ -293,9 +446,9 @@ async function searchSemanticScholar(
   limit: number,
   o: { yearFrom?: number; yearTo?: number; oaOnly?: boolean }
 ): Promise<LiteratureHit[]> {
-  // Semantic Scholar matcht Bindestriche in Queries nicht.
+  // Semantic Scholar versteht keine Boole-Operatoren und matcht Bindestriche schlecht.
   const params = new URLSearchParams()
-  params.set('query', q.replace(/-/g, ' '))
+  params.set('query', formatQueryForBackend(q, 'semanticscholar'))
   params.set('limit', String(Math.min(limit, 100)))
   params.set('fields', S2_FIELDS)
   if (o.yearFrom && o.yearTo) params.set('year', `${o.yearFrom}-${o.yearTo}`)
@@ -512,6 +665,10 @@ function merge(lists: LiteratureHit[][]): LiteratureHit[] {
       seen.year ??= hit.year
       seen.cited_by_count ??= hit.cited_by_count
       seen.is_open_access ??= hit.is_open_access
+      if (hit.is_retracted) {
+        seen.is_retracted = true
+        seen.retraction_note ??= hit.retraction_note ?? null
+      }
       seen.graph_edges = mergeGraphEdges(seen.graph_edges, hit.graph_edges)
       if (seen.authors.length === 0) seen.authors = hit.authors
     }
@@ -561,6 +718,7 @@ const BACKEND_LABEL: Record<LiteratureBackend, string> = {
   openalex: 'OpenAlex',
   crossref: 'Crossref',
   europepmc: 'Europe PMC',
+  pubmed: 'PubMed',
   semanticscholar: 'Semantic Scholar',
   openaire: 'OpenAIRE',
   arxiv: 'arXiv',
@@ -601,51 +759,66 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
     )
   }
 
-  // Psychologie: dieselben offenen Register; arXiv nur wenn der Aufruf es explizit setzt. PSYNDEX fehlt.
   const backends: LiteratureBackend[] = input.backends?.length
     ? [...new Set(input.backends)]
     : [...DEFAULT_LITERATURE_BACKENDS]
   const limit = input.limit ?? 10
   const opts = { yearFrom, yearTo, oaOnly: input.open_access_only }
 
-  const settled = await Promise.allSettled(
-    backends.map((b) => {
-      switch (b) {
-        case 'openalex':
-          return searchOpenAlex(input.query, limit, opts)
-        case 'crossref':
-          return searchCrossref(input.query, limit, opts)
-        case 'europepmc':
-          return searchEuropePmc(input.query, limit, opts)
-        case 'semanticscholar':
-          return searchSemanticScholar(input.query, limit, opts)
-        case 'openaire':
-          return searchOpenaire(input.query, limit, opts)
-        case 'arxiv':
-          return searchArxiv(input.query, limit)
-        default: {
-          const _exhaustive: never = b
-          return Promise.reject(new Error(`Unbekanntes Register: ${_exhaustive}`))
-        }
+  const primaryQuery = input.query.trim()
+  const englishQuery = input.query_en?.trim()
+  const queries =
+    englishQuery && englishQuery.toLowerCase() !== primaryQuery.toLowerCase()
+      ? [primaryQuery, englishQuery]
+      : [primaryQuery]
+
+  const runBackend = (backend: LiteratureBackend, q: string): Promise<LiteratureHit[]> => {
+    switch (backend) {
+      case 'openalex':
+        return searchOpenAlex(q, limit, opts)
+      case 'crossref':
+        return searchCrossref(q, limit, opts)
+      case 'europepmc':
+        return searchEuropePmc(q, limit, opts)
+      case 'pubmed':
+        return searchPubMed(q, limit, opts)
+      case 'semanticscholar':
+        return searchSemanticScholar(q, limit, opts)
+      case 'openaire':
+        return searchOpenaire(q, limit, opts)
+      case 'arxiv':
+        return searchArxiv(q, limit)
+      default: {
+        const _exhaustive: never = backend
+        return Promise.reject(new Error(`Unbekanntes Register: ${_exhaustive}`))
       }
-    })
-  )
+    }
+  }
+
+  const tasks: Array<{ backend: LiteratureBackend; query: string }> = []
+  for (const q of queries) {
+    for (const backend of backends) {
+      tasks.push({ backend, query: q })
+    }
+  }
+
+  const settled = await Promise.allSettled(tasks.map((t) => runBackend(t.backend, t.query)))
 
   const lists: LiteratureHit[][] = []
-  const used: LiteratureBackend[] = []
-  const failed: Array<{ backend: LiteratureBackend; error: string }> = []
+  const usedSet = new Set<LiteratureBackend>()
+  const failedMap = new Map<LiteratureBackend, string>()
   const logIds: string[] = []
 
   settled.forEach((r, i) => {
-    const backend = backends[i]
+    const { backend, query: q } = tasks[i]!
     if (r.status === 'fulfilled') {
       lists.push(r.value)
-      used.push(backend)
+      usedSet.add(backend)
       // PRISMA-S: jede Teilsuche einzeln protokollieren, auch die mit 0 Treffern.
       logIds.push(
         repo.addSearchLog({
           project_id: input.project_id,
-          query: input.query,
+          query: q,
           engine: BACKEND_LABEL[backend],
           results_found: r.value.length,
           note: input.note ?? null,
@@ -653,19 +826,25 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
         }).id
       )
     } else {
-      failed.push({ backend, error: String(r.reason instanceof Error ? r.reason.message : r.reason) })
+      const errStr = String(r.reason instanceof Error ? r.reason.message : r.reason)
+      if (!usedSet.has(backend) && !failedMap.has(backend)) failedMap.set(backend, errStr)
       logIds.push(
         repo.addSearchLog({
           project_id: input.project_id,
-          query: input.query,
+          query: q,
           engine: BACKEND_LABEL[backend],
           results_found: null,
-          note: `FEHLGESCHLAGEN: ${String(r.reason instanceof Error ? r.reason.message : r.reason)}`,
+          note: `FEHLGESCHLAGEN: ${errStr}`,
           actor,
         }).id
       )
     }
   })
+
+  const used = backends.filter((b) => usedSet.has(b))
+  const failed = backends
+    .filter((b) => !usedSet.has(b) && failedMap.has(b))
+    .map((backend) => ({ backend, error: failedMap.get(backend)! }))
 
   if (used.length === 0) {
     throw new ServiceError(
@@ -676,7 +855,8 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
     )
   }
 
-  const hits = selectFairly(merge(lists), limit * 2)
+  const combinedLabel = queries.length > 1 ? `${primaryQuery} | ${englishQuery}` : primaryQuery
+  const hits = selectFairly(merge(lists), limit * 2 * queries.length > 50 ? 50 : limit * 2)
   repo.upsertScreeningHits(
     input.project_id,
     hits.map((h) => ({
@@ -690,13 +870,16 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
       abstract: h.abstract,
       cited_by_count: h.cited_by_count,
       is_open_access: h.is_open_access,
+      is_retracted: h.is_retracted,
+      retraction_note: h.retraction_note ?? null,
       found_via: h.found_via,
     })),
-    { query: input.query, search_log_id: logIds[0] ?? null, actor }
+    { query: combinedLabel, search_log_id: logIds[0] ?? null, actor }
   )
   const withOa = hits.filter((h) => h.oa_url).length
   const triangulated = hits.filter((h) => h.found_via.length > 1).length
   const withGraph = hits.filter((h) => (h.graph_edges?.length ?? 0) > 0).length
+  const needsEnglishHint = queries.length === 1 && looksGermanQuery(primaryQuery)
 
   return {
     query: input.query,
@@ -706,7 +889,9 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
     hits,
     search_log_ids: logIds,
     hint:
-      `${hits.length} Arbeiten aus ${used.map((b) => BACKEND_LABEL[b]).join(', ')}; ${withOa} mit frei zugänglichem Volltext` +
+      `${hits.length} Arbeiten aus ${used.map((b) => BACKEND_LABEL[b]).join(', ')}` +
+      (queries.length > 1 ? ` (zweisprachig: «${primaryQuery}» + «${englishQuery}»)` : '') +
+      `; ${withOa} mit frei zugänglichem Volltext` +
       (triangulated > 0 ? `, ${triangulated} in mehreren Registern gefunden (stehen oben)` : '') +
       '. ' +
       'Die Suchen sind bereits protokolliert — log_search ist hier NICHT nötig. ' +
@@ -718,11 +903,14 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
       'Ohne oa_url führt die url auf die Verlagsseite (evtl. Paywall) — fetch_source legt dann einen Capture-Auftrag an; ' +
       'nicht verbatim_quote, nicht vorschnell exclude_source. Der Mensch legt die PDF. ' +
       'Nach reflect_search: WebSearch zusätzlich auch für Wissenschaft (Instituts-PDF, deutschsprachige Fassung, sehr neue Preprints) — der Hook protokolliert. Nicht in derselben Welle.' +
+      (needsEnglishHint
+        ? ' HINWEIS SPRACHE: Die Suchanfrage war rein deutsch. Der Großteil empirischer Fachliteratur ist englischsprachig — nutze in der nächsten Welle query + query_en gemeinsam, um beide Sprachräume in einem Schritt abzudecken.'
+        : '') +
       (withGraph > 0
         ? ` ${withGraph} Treffer mit OpenAIRE-Kanten (graph_edges: Förderprojekte, Organisationen) — Explore-URLs mit fetch_source lesen, Labels nicht als Beleg übernehmen.`
         : '') +
       (brief?.discipline === 'psychology'
-        ? ` Disziplin Psychologie: OpenAlex/Crossref/Europe PMC/Semantic Scholar/OpenAIRE (PubMed teilweise). PSYNDEX hat keine offene API (Institutszugang über EBSCO/Ovid; Einzelnutzer: PubPsych im Browser, https://www.pubpsych.eu — Query «${input.query}»). Treffer von dort mit fetch_source einlesen, das Portal nicht scrapen.`
+        ? ` Disziplin Psychologie: OpenAlex/Crossref/Europe PMC/Semantic Scholar/OpenAIRE (optional backends mit pubmed für direktes NCBI-MeSH-Mapping ergänzen). PSYNDEX hat keine offene API (Institutszugang über EBSCO/Ovid; Einzelnutzer: PubPsych im Browser, https://www.pubpsych.eu — Query «${input.query}»). Treffer von dort mit fetch_source einlesen, das Portal nicht scrapen.`
         : ''),
   }
 }

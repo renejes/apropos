@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { CoverageGap, CoverageGapKind, CoverageReport, ProjectState } from '../../../shared/types'
+import { sourceSubQuestionIds, type CoverageGap, type CoverageGapKind, type CoverageReport, type ProjectState } from '../../../shared/types'
 import { Badge, Card, SectionTitle } from './ui'
 
 /**
@@ -12,6 +12,7 @@ const GAP_LABEL: Record<CoverageGapKind, string> = {
   no_plan: 'Keine Planung',
   subquestion_uncovered: 'Teilfrage unbelegt',
   subquestion_unverified: 'Belege halten nicht',
+  source_retracted: 'Publikation zurückgezogen!',
   source_unassigned: 'Quelle nicht zugeordnet',
   source_quote_failed: 'Zitat nicht auffindbar',
   source_quote_unchecked: 'Zitat ungeprüft',
@@ -77,10 +78,13 @@ export default function CoveragePanel({
 
   const verifiedPerSq = new Map<string, number>()
   for (const s of state.sources) {
-    if (!s.sub_question_id || s.review_status === 'rejected') continue
+    const sqIds = sourceSubQuestionIds(s)
+    if (sqIds.length === 0 || s.review_status === 'rejected') continue
     if (s.quote_verified === 1 || s.review_status === 'human_signed') {
-      const key = `${s.sub_question_id}|${s.url}`
-      if (!verifiedPerSq.has(key)) verifiedPerSq.set(key, 1)
+      for (const sqId of sqIds) {
+        const key = `${sqId}|${s.url}`
+        if (!verifiedPerSq.has(key)) verifiedPerSq.set(key, 1)
+      }
     }
   }
   const countFor = (sqId: string) => [...verifiedPerSq.keys()].filter((k) => k.startsWith(`${sqId}|`)).length

@@ -1,22 +1,26 @@
 import { z } from 'zod'
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, statSync } from 'fs'
-import { extname } from 'path'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { basename, extname, join } from 'path'
 import type { Repo } from '../repo'
 import { verifySourceDeterministic } from '../enforce/verify'
 import { fetchSourceText, extractDoi } from '../enforce/fetchers'
 import { lookupBestOaUrl } from '../enforce/unpaywall'
 import { extractPdfText, isPdfMagic, MAX_PDF_BYTES } from '../enforce/pdf'
-import { htmlToText } from '../enforce/textmatch'
-import { listInboxFiles, localInboxUrl, projectWorkspace, registeredWorkspace, resolveInboxFile } from '../agent/workspace'
+import { htmlToText, quoteInSource } from '../enforce/textmatch'
+import { listInboxFiles, localInboxUrl, projectWorkspace, registeredWorkspace, resolveInboxFile, uniqueInboxName } from '../agent/workspace'
 import { allocateCitekey, enrichSourceBiblio } from './biblio'
 import { citekeyPinnedOnDocument } from '../../../shared/zotero-ref'
+import { resolveQuoteAnchors } from '../../../shared/quote-anchors'
 import { attachDocumentContext, assertCarrierAllowsSource, carrierHint } from './carriers'
 import {
+  PEER_REVIEW_STATUSES,
+  STUDY_DESIGNS,
   type ClaimSourceLink,
   type CoverageGap,
   type CoverageReport,
   type ExcludedSource,
+  type Extraction,
   type FetchedDocument,
   type ReportVersion,
   type ResearchRound,
@@ -28,6 +32,7 @@ import {
   type SubQuestion,
   type DocumentSearchHit,
   isCapturePending,
+  sourceSubQuestionIds,
 } from '../../../shared/types'
 import { isFailedSearchAttempt } from '../../../shared/search-waves'
 import { citedSourcesInMarkdown } from '../../../shared/citations'
@@ -98,27 +103,45 @@ export const sourceInputSchema = z
     quote_locator: z.string().optional().nullable(),
     confidence: confidenceSchema.optional().nullable(),
     sub_question_id: z.string().optional().nullable(),
+    sub_question_ids: z.array(z.string()).optional(),
     document_id: z.string().optional().nullable(),
     quote_start: z.number().int().min(0).optional().nullable(),
     quote_end: z.number().int().min(1).optional().nullable(),
+    quote_start_anchor: z.string().min(6).optional().nullable(),
+    quote_end_anchor: z.string().min(1).optional().nullable(),
+    near_offset: z.number().int().min(0).optional().nullable(),
     accessed_at: z.string().optional(),
     doi: z.string().optional().nullable(),
     source_kind: z.enum(['empirical', 'review', 'textbook', 'grey', 'web']).optional().nullable(),
+    study_design: z.enum(STUDY_DESIGNS).optional().nullable(),
+    sample_size: z.number().int().min(1).max(100_000_000).optional().nullable(),
+    sample_description: z.string().max(300).optional().nullable(),
+    peer_reviewed: z.enum(PEER_REVIEW_STATUSES).optional().nullable(),
   })
   .superRefine((v, ctx) => {
     const hasDoc = !!v.document_id
-    const hasOffsets = v.quote_start != null && v.quote_end != null
-    if (hasDoc && !hasOffsets) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quote_start'], message: 'Mit document_id sind quote_start UND quote_end Pflicht.' })
+    const hasStart = v.quote_start != null
+    const hasEnd = v.quote_end != null
+    const hasOffsets = hasStart && hasEnd
+    const hasAnchor = Boolean(v.quote_start_anchor?.trim())
+    if (hasStart !== hasEnd) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quote_start'], message: 'quote_start und quote_end müssen gemeinsam angegeben werden.' })
     }
-    if (!hasDoc && hasOffsets) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['document_id'], message: 'quote_start/quote_end ergeben nur zusammen mit document_id Sinn.' })
+    if (hasDoc && !hasOffsets && !hasAnchor) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['quote_start'],
+        message: 'Mit document_id sind entweder quote_start + quote_end ODER quote_start_anchor (+ quote_end_anchor) Pflicht.',
+      })
+    }
+    if (!hasDoc && (hasOffsets || hasAnchor)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['document_id'], message: 'Offsets oder Text-Anker ergeben nur zusammen mit document_id Sinn.' })
     }
     if (!hasDoc && !v.verbatim_quote) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['verbatim_quote'],
-        message: 'Ohne document_id ist verbatim_quote Pflicht. Besser: erst fetch_source, dann document_id + Offsets angeben.',
+        message: 'Ohne document_id ist verbatim_quote Pflicht. Besser: erst fetch_source, dann document_id + Anker/Offsets angeben.',
       })
     }
     if (hasOffsets && v.quote_end! <= v.quote_start!) {
@@ -142,16 +165,98 @@ export const exclusionInputSchema = z.object({
   reason: z.string().min(10),
 })
 
-export const linkInputSchema = z.object({
-  project_id: z.string().min(1),
-  claim_id: z.string().optional(),
-  claim_text: z.string().optional(),
-  report_section: z.string().optional().nullable(),
+export const extractionInputSchema = z
+  .object({
+    source_id: z.string().min(1),
+    reasoning_freetext: z.string().min(20),
+    extracted_fact: z.string().min(10),
+    verbatim_quote: z.string().min(20).optional(),
+    quote_locator: z.string().optional().nullable(),
+    document_id: z.string().optional().nullable(),
+    quote_start: z.number().int().min(0).optional().nullable(),
+    quote_end: z.number().int().min(1).optional().nullable(),
+    quote_start_anchor: z.string().min(6).optional().nullable(),
+    quote_end_anchor: z.string().min(1).optional().nullable(),
+    near_offset: z.number().int().min(0).optional().nullable(),
+    sub_question_id: z.string().optional().nullable(),
+  })
+  .superRefine((v, ctx) => {
+    const hasStart = v.quote_start != null
+    const hasEnd = v.quote_end != null
+    const hasAnchor = Boolean(v.quote_start_anchor?.trim())
+    if (hasStart !== hasEnd) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['quote_start'],
+        message: 'quote_start und quote_end müssen gemeinsam angegeben werden.',
+      })
+    }
+    if (hasStart && hasEnd && v.quote_end! <= v.quote_start!) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['quote_end'],
+        message: 'quote_end muss größer als quote_start sein.',
+      })
+    }
+    if (!hasStart && !hasAnchor && !v.verbatim_quote) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['verbatim_quote'],
+        message: 'Entweder quote_start_anchor (+ quote_end_anchor), quote_start + quote_end oder verbatim_quote angeben.',
+      })
+    }
+  })
+
+export const assignSourceSchema = z.object({
   source_id: z.string().min(1),
-  quote_span: z.string().min(10),
-  support_type: z.enum(['supports', 'contrasts', 'mentions']),
-  confidence: confidenceSchema.optional().nullable(),
+  sub_question_id: z.string().nullable().optional(),
+  sub_question_ids: z.array(z.string()).optional(),
+  mode: z.enum(['replace', 'add']).optional(),
 })
+
+export const linkInputSchema = z
+  .object({
+    project_id: z.string().min(1),
+    claim_id: z.string().optional(),
+    claim_text: z.string().optional(),
+    report_section: z.string().optional().nullable(),
+    source_id: z.string().min(1),
+    quote_span: z.string().min(10).optional(),
+    document_id: z.string().optional().nullable(),
+    quote_start: z.number().int().min(0).optional().nullable(),
+    quote_end: z.number().int().min(1).optional().nullable(),
+    quote_start_anchor: z.string().min(6).optional().nullable(),
+    quote_end_anchor: z.string().min(1).optional().nullable(),
+    near_offset: z.number().int().min(0).optional().nullable(),
+    support_type: z.enum(['supports', 'contrasts', 'mentions']),
+    confidence: confidenceSchema.optional().nullable(),
+  })
+  .superRefine((v, ctx) => {
+    const hasStart = v.quote_start != null
+    const hasEnd = v.quote_end != null
+    const hasAnchor = Boolean(v.quote_start_anchor?.trim())
+    if (hasStart !== hasEnd) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['quote_start'],
+        message: 'quote_start und quote_end müssen gemeinsam angegeben werden.',
+      })
+    }
+    if (hasStart && hasEnd && v.quote_end! <= v.quote_start!) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['quote_end'],
+        message: 'quote_end muss größer als quote_start sein.',
+      })
+    }
+    if (!hasStart && !hasAnchor && !v.quote_span) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['quote_span'],
+        message: 'Entweder quote_start_anchor (+ quote_end_anchor), quote_start + quote_end oder quote_span (min. 10 Zeichen) angeben.',
+      })
+    }
+  })
 
 export const reportInputSchema = z.object({
   project_id: z.string().min(1),
@@ -253,10 +358,19 @@ export function requireScreeningAllowsFetch(repo: Repo, projectId: string, url: 
   }
 }
 
-/** Bericht darf nur übernommene Ordner zitieren. Offene Ordner stehen in der Meldung. */
+/** Bericht darf nur übernommene, nicht zurückgezogene Ordner zitieren. Offene Ordner stehen in der Meldung. */
 export function assertReportCitesOnlySigned(repo: Repo, projectId: string, markdown: string): void {
   const sources = repo.listSources(projectId)
   const cited = citedSourcesInMarkdown(markdown, sources)
+  const retracted = cited.filter((s) => s.is_retracted === 1)
+  if (retracted.length > 0) {
+    const list = retracted.map((s) => `„${s.title}“${s.retraction_note ? ` (${s.retraction_note})` : ''}`).join('; ')
+    throw new ServiceError(
+      'retracted_citations',
+      `Bericht zitiert ZURÜCKGEZOGENE Publikationen (Retracted): ${list}.`,
+      'Entferne alle Zitate zurückgezogener Studien aus dem Bericht und lehne die Akte auf dem Human Desk ab.'
+    )
+  }
   const bad = cited.filter((s) => s.review_status !== 'human_signed')
   if (bad.length === 0) return
   const open = sources.filter((s) => s.review_status === 'pending' || s.review_status === 'ai_checked')
@@ -603,6 +717,7 @@ export async function fetchDocument(repo: Repo, rawInput: unknown, actor: string
         }
         const oaFetched = await fetchSourceText(oa.url)
         if (oaFetched.ok && oaFetched.text.trim()) {
+          const filename = persistFetchedPdfBytes(input.project_id, oa.url, oaFetched.pdfBytes, oaFetched.snapshotHash)
           const doc = repo.addDocument({
             project_id: input.project_id,
             url: oa.url,
@@ -611,7 +726,9 @@ export async function fetchDocument(repo: Repo, rawInput: unknown, actor: string
             purpose: input.purpose,
             actor,
             origin: 'fetched',
+            filename,
             page_starts: oaFetched.pageStarts ?? null,
+            page_labels: oaFetched.pageLabels ?? null,
           })
           repo.markScreeningFetched(input.project_id, input.url, doc.id, doi, actor)
           repo.markScreeningFetched(input.project_id, oa.url, doc.id, doi, actor)
@@ -656,6 +773,7 @@ export async function fetchDocument(repo: Repo, rawInput: unknown, actor: string
     )
   }
 
+  const filename = persistFetchedPdfBytes(input.project_id, input.url, fetched.pdfBytes, fetched.snapshotHash)
   const doc = repo.addDocument({
     project_id: input.project_id,
     url: input.url,
@@ -664,7 +782,9 @@ export async function fetchDocument(repo: Repo, rawInput: unknown, actor: string
     purpose: input.purpose,
     actor,
     origin: 'fetched',
+    filename,
     page_starts: fetched.pageStarts ?? null,
+    page_labels: fetched.pageLabels ?? null,
   })
   repo.markScreeningFetched(input.project_id, input.url, doc.id, doi, actor)
   return withCarrierContext(
@@ -807,6 +927,41 @@ function workspaceFor(projectId: string): string {
   return registeredWorkspace(projectId) ?? projectWorkspace(projectId)
 }
 
+/**
+ * Speichert ein aus dem Netz abgerufenes PDF physisch im Projekt-Workspace,
+ * damit sowohl der eingebaute PDF-Reader als auch ein verknüpftes Penwright-Projekt
+ * dieselbe lokale PDF-Datei öffnen und durchsuchen können, ohne sie zu kopieren.
+ */
+function persistFetchedPdfBytes(
+  projectId: string,
+  url: string,
+  pdfBytes: Uint8Array | null | undefined,
+  hashHint: string | null | undefined
+): string | null {
+  if (!pdfBytes || pdfBytes.byteLength === 0) return null
+  try {
+    const inbox = join(workspaceFor(projectId), 'inbox')
+    mkdirSync(inbox, { recursive: true })
+    let candidate = ''
+    try {
+      const parsed = new URL(url)
+      const tail = decodeURIComponent(basename(parsed.pathname)).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+      if (tail) candidate = tail.toLowerCase().endsWith('.pdf') ? tail : `${tail}.pdf`
+    } catch {
+      /* Fallback über Hash */
+    }
+    if (!candidate || candidate === '.pdf' || candidate.length > 96) {
+      const hash = (hashHint || createHash('sha256').update(pdfBytes).digest('hex')).slice(0, 12)
+      candidate = `fetched-${hash}.pdf`
+    }
+    const filename = uniqueInboxName(inbox, candidate)
+    writeFileSync(resolveInboxFile(workspaceFor(projectId), filename), pdfBytes)
+    return filename
+  } catch {
+    return null
+  }
+}
+
 export function listProjectInbox(repo: Repo, rawInput: unknown): { files: InboxFileInfo[]; next_action: string } {
   const input = parseOrThrow(inboxListSchema, rawInput, 'inbox_invalid')
   assertProject(repo, input.project_id)
@@ -904,19 +1059,23 @@ export async function ingestLocalFile(repo: Repo, rawInput: unknown, actor: stri
     origin: 'upload',
     filename: input.filename,
     page_starts: extracted.pageStarts,
+    page_labels: extracted.pageLabels,
   })
   return windowOf(doc, input.offset ?? 0, input.limit ?? WINDOW_DEFAULT, repo, input.project_id, false)
 }
 
-async function extractInboxBytes(bytes: Buffer, ext: string): Promise<{ text: string; pageStarts: number[] | null }> {
+async function extractInboxBytes(
+  bytes: Buffer,
+  ext: string
+): Promise<{ text: string; pageStarts: number[] | null; pageLabels: string[] | null }> {
   if (isPdfMagic(bytes) || ext === '.pdf') {
     const extracted = await extractPdfText(new Uint8Array(bytes))
-    return { text: extracted.text, pageStarts: extracted.pageStarts }
+    return { text: extracted.text, pageStarts: extracted.pageStarts, pageLabels: extracted.pageLabels }
   }
   if (ext === '.html' || ext === '.htm') {
-    return { text: htmlToText(bytes.toString('utf-8')), pageStarts: null }
+    return { text: htmlToText(bytes.toString('utf-8')), pageStarts: null, pageLabels: null }
   }
-  return { text: bytes.toString('utf-8'), pageStarts: null }
+  return { text: bytes.toString('utf-8'), pageStarts: null, pageLabels: null }
 }
 
 export interface CorpusIngestResult {
@@ -985,6 +1144,7 @@ export async function ingestUploadedFiles(
         origin: 'upload',
         filename,
         page_starts: extracted.pageStarts,
+        page_labels: extracted.pageLabels,
         status: 'used',
       })
       documents.push({ document_id: doc.id, filename, char_len: doc.char_len, url })
@@ -1059,6 +1219,7 @@ export async function fulfillCaptureFromInbox(
         content_hash: createHash('sha256').update(bytes).digest('hex'),
         filename,
         page_starts: extracted.pageStarts,
+        page_labels: extracted.pageLabels,
         actor,
       })
       if (!filled) {
@@ -1206,23 +1367,27 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
 
   // Leerstring ist keine Zuordnung — sonst schlägt der Fremdschlüssel roh zu und die
   // Quelle geht verloren, statt sauber als "nicht zugeordnet" zu landen.
-  if (input.sub_question_id !== undefined && input.sub_question_id !== null && input.sub_question_id.trim() === '') {
-    input.sub_question_id = null
-  }
+  const requestedSqIds = [
+    ...new Set(
+      [...(input.sub_question_ids ?? []), input.sub_question_id ?? '']
+        .map((s) => s.trim())
+        .filter(Boolean)
+    ),
+  ]
 
-  if (input.sub_question_id) {
-    const sq = repo.getSubQuestion(input.sub_question_id)
+  for (const sqId of requestedSqIds) {
+    const sq = repo.getSubQuestion(sqId)
     if (!sq) {
       throw new ServiceError(
         'subquestion_not_found',
-        `Teilfrage ${input.sub_question_id} existiert nicht.`,
+        `Teilfrage ${sqId} existiert nicht.`,
         'Rufe get_coverage_gaps auf und übernimm eine der dort genannten entity_id als sub_question_id. Erfinde keine ID.'
       )
     }
     if (sq.project_id !== input.project_id) {
       throw new ServiceError(
         'subquestion_project_mismatch',
-        `Teilfrage ${input.sub_question_id} gehört zu Projekt ${sq.project_id}, nicht zu ${input.project_id}.`,
+        `Teilfrage ${sqId} gehört zu Projekt ${sq.project_id}, nicht zu ${input.project_id}.`,
         'Prüfe, in welchem Projekt du arbeitest, und nimm eine Teilfrage AUS DIESEM Projekt — get_coverage_gaps listet sie.'
       )
     }
@@ -1230,9 +1395,11 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
 
   const duplicates = repo.listSources(input.project_id).filter((s) => s.url === input.url)
 
-  // --- Offset-Zitat: der Server SCHNEIDET das Zitat aus dem selbst gespeicherten Text.
+  // --- Offset- / Text-Anker-Zitat: der Server SCHNEIDET das Zitat aus dem selbst gespeicherten Text.
   // Das Modell kann hier nichts erfinden, es kann nur auf vorhandenen Text zeigen.
   let quote = input.verbatim_quote
+  let resolvedStart = input.quote_start ?? null
+  let resolvedEnd = input.quote_end ?? null
   let doc: FetchedDocument | undefined
   if (input.document_id) {
     doc = repo.getDocument(input.document_id)
@@ -1254,17 +1421,36 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
       throw new ServiceError(
         'document_needs_capture',
         'Dieses Dokument hat noch keinen Volltext — der Mensch muss die PDF nachlegen.',
-        'Warte auf den Capture. Der Mensch legt die PDF unter Plan oder am Human Desk nach. Danach read_document und add_source mit Offsets. Nicht verbatim_quote verwenden.'
+        'Warte auf den Capture. Der Mensch legt die PDF unter Plan oder am Human Desk nach. Danach read_document und add_source mit Offsets oder Text-Ankern. Nicht verbatim_quote verwenden.'
       )
     }
-    const start = input.quote_start!
-    const end = input.quote_end!
+
+    if (resolvedStart == null || resolvedEnd == null) {
+      const anchored = resolveQuoteAnchors(doc.text, {
+        startAnchor: input.quote_start_anchor ?? '',
+        endAnchor: input.quote_end_anchor,
+        nearOffset: input.near_offset,
+        minChars: 20,
+        maxChars: 2000,
+      })
+      if (!anchored.ok) {
+        throw new ServiceError(
+          'quote_anchor_failed',
+          anchored.message,
+          'Lies das Fenster mit read_document und übergib die exakten ersten 3–6 Wörter in quote_start_anchor und die letzten 3–6 Wörter in quote_end_anchor (oder numerische quote_start + quote_end).'
+        )
+      }
+      resolvedStart = anchored.start
+      resolvedEnd = anchored.end
+    }
+
+    const start = resolvedStart
+    const end = resolvedEnd
     if (end > doc.char_len) {
       throw new ServiceError(
         'quote_range_invalid',
         `quote_end=${end} liegt hinter dem Dokumentende (${doc.char_len} Zeichen).`,
-        `Wähle quote_start/quote_end innerhalb von 0–${doc.char_len}. Kennst du die Stelle noch nicht, ` +
-          'lies das Dokument mit fetch_source(offset=…) weiter und nimm die Positionen aus dem zurückgegebenen Fenster.'
+        `Wähle quote_start/quote_end innerhalb von 0–${doc.char_len} (oder nutze quote_start_anchor + quote_end_anchor).`
       )
     }
     const sliced = doc.text.slice(start, end)
@@ -1272,7 +1458,7 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
       throw new ServiceError(
         'quote_too_short',
         `Der Bereich ${start}–${end} enthält nur ${sliced.trim().length} Zeichen Text (mindestens 20 nötig).`,
-        'Vergrößere den Bereich: Wähle quote_start/quote_end so, dass ein vollständiger, für sich verständlicher Satz darin steht.'
+        'Vergrößere den Bereich: Wähle quote_start/quote_end bzw. Anker so, dass ein vollständiger, für sich verständlicher Satz darin steht.'
       )
     }
     if (sliced.length > 2000) {
@@ -1289,7 +1475,7 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
         'quote_mismatch',
         `Das angegebene verbatim_quote stimmt nicht mit dem Text an Position ${start}–${end} überein.\n` +
           `Dort steht: "${sliced.slice(0, 200)}"`,
-        'Lass verbatim_quote weg — der Server setzt es aus den Offsets ein. Oder korrigiere die Offsets.'
+        'Lass verbatim_quote weg — der Server setzt es aus den Offsets/Ankern ein. Oder korrigiere die Offsets.'
       )
     }
     quote = sliced
@@ -1309,11 +1495,16 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
     verbatim_quote: quote!,
     quote_locator: input.quote_locator ?? null,
     confidence: input.confidence ?? null,
-    sub_question_id: input.sub_question_id ?? null,
+    sub_question_id: requestedSqIds[0] ?? null,
+    sub_question_ids: requestedSqIds,
     document_id: input.document_id ?? null,
-    quote_start: input.quote_start ?? null,
-    quote_end: input.quote_end ?? null,
+    quote_start: resolvedStart,
+    quote_end: resolvedEnd,
     source_kind: input.source_kind ?? null,
+    study_design: input.study_design ?? null,
+    sample_size: input.sample_size ?? null,
+    sample_description: input.sample_description?.trim() || null,
+    peer_reviewed: input.peer_reviewed ?? null,
     context_id: carrierIds.context_id,
     carrier_id: carrierIds.carrier_id,
     actor,
@@ -1336,7 +1527,7 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
 
   if (doc) {
     // Kein Netzabruf nötig: das Zitat stammt per Konstruktion aus dem gespeicherten Text.
-    const note = `offset_exact: Zeichen ${input.quote_start}–${input.quote_end} aus Dokument ${doc.id} (Hash ${doc.content_hash})`
+    const note = `offset_exact: Zeichen ${resolvedStart}–${resolvedEnd} aus Dokument ${doc.id} (Hash ${doc.content_hash})`
     repo.setSourceChecks(source.id, { urlResolved: true, quoteVerified: true, quoteMatchScore: 1 }, actor)
     repo.addReview({
       entity_type: 'source',
@@ -1371,18 +1562,26 @@ export async function recordSource(repo: Repo, rawInput: unknown, actor: string)
   const failed = !doc && check.quoteVerified === false
   const unchecked = !doc && check.quoteVerified === null
 
+  const finalSource = repo.getSource(stored.id)!
+  const retractedWarn =
+    finalSource.is_retracted === 1
+      ? `ACHTUNG — ZURÜCKGEZOGENE PUBLIKATION (RETRACTED): ${finalSource.retraction_note ?? 'Diese Arbeit wurde widerrufen.'} Sie zählt NICHT zur Abdeckung und blockiert den Bericht, bis sie abgelehnt oder ersetzt wird. `
+      : ''
+
   return {
-    source: repo.getSource(stored.id)!,
+    source: finalSource,
     stored: true,
-    status: doc
-      ? 'OK — Zitat serverseitig aus dem gespeicherten Dokument geschnitten, exakt per Konstruktion.'
-      : failed
-        ? 'ACHTUNG — BELEG NICHT VERIFIZIERT: Das angegebene Zitat steht so NICHT im Quelltext. ' +
-          'Der Eintrag ist zwar gespeichert, zählt aber NICHT zur Abdeckung und blockiert den Bericht. Das ist noch nicht erledigt.'
-        : unchecked
-          ? 'ACHTUNG — BELEG UNGEPRÜFT: Die Quelle war maschinell nicht prüfbar (PDF, Paywall oder nicht erreichbar). ' +
-            'Der Eintrag zählt NICHT zur Abdeckung, bis ein Mensch ihn in der App signiert.'
-          : 'OK — Beleg im Quelltext verifiziert.',
+    status:
+      retractedWarn +
+      (doc
+        ? 'OK — Zitat serverseitig aus dem gespeicherten Dokument geschnitten, exakt per Konstruktion.'
+        : failed
+          ? 'ACHTUNG — BELEG NICHT VERIFIZIERT: Das angegebene Zitat steht so NICHT im Quelltext. ' +
+            'Der Eintrag ist zwar gespeichert, zählt aber NICHT zur Abdeckung und blockiert den Bericht. Das ist noch nicht erledigt.'
+          : unchecked
+            ? 'ACHTUNG — BELEG UNGEPRÜFT: Die Quelle war maschinell nicht prüfbar (PDF, Paywall oder nicht erreichbar). ' +
+              'Der Eintrag zählt NICHT zur Abdeckung, bis ein Mensch ihn in der App signiert.'
+            : 'OK — Beleg im Quelltext verifiziert.'),
     review_status: check.verdict === 'supported' ? 'ai_checked' : 'pending',
     checks: {
       url_resolved: check.urlResolved,
@@ -1527,11 +1726,349 @@ export function recordExclusion(repo: Repo, rawInput: unknown, actor: string): E
   return entry
 }
 
-// ---------------------------------------------------------------- Claims
+// ---------------------------------------------------------------- Extraktionen, Teilfragen-Zuordnung & Claims
+
+function resolveVerifiedDocumentSlice(
+  repo: Repo,
+  source: Source,
+  opts: {
+    explicitDocId?: string | null
+    quoteStart?: number | null
+    quoteEnd?: number | null
+    startAnchor?: string | null
+    endAnchor?: string | null
+    nearOffset?: number | null
+    rawQuote?: string | null
+    minChars: number
+    maxChars: number
+    toolHint: string
+  }
+): {
+  quote: string
+  documentId: string | null
+  quoteStart: number | null
+  quoteEnd: number | null
+  method: 'offset_exact' | 'anchor_exact' | 'document_substring' | 'document_normalized' | 'source_quote_match' | 'unbacked_manual'
+} {
+  const sourceDoc = source.document_id ? repo.getDocument(source.document_id) : undefined
+  const hasOffsets = opts.quoteStart != null && opts.quoteEnd != null
+  const hasAnchor = Boolean(opts.startAnchor?.trim())
+
+  if (opts.explicitDocId && source.document_id && opts.explicitDocId !== source.document_id) {
+    throw new ServiceError(
+      'document_source_mismatch',
+      `Dokument ${opts.explicitDocId} gehört nicht zu Quelle ${source.id} (erwartet: ${source.document_id}).`,
+      `Übergib document_id="${source.document_id}" oder lass document_id weg, damit das Dokument der Quelle verwendet wird.`
+    )
+  }
+
+  if (hasAnchor && !hasOffsets) {
+    const targetDocId = opts.explicitDocId ?? source.document_id
+    if (!targetDocId) {
+      throw new ServiceError(
+        'document_not_found',
+        'Text-Anker angegeben, aber diese Quelle besitzt kein gespeichertes Dokument.',
+        'Rufe zuerst fetch_source oder read_document auf oder übergib eine gültige document_id.'
+      )
+    }
+    const doc = repo.getDocument(targetDocId)
+    if (!doc || doc.project_id !== source.project_id) {
+      throw new ServiceError(
+        'document_not_found',
+        `Dokument ${targetDocId} liegt nicht in diesem Projekt.`,
+        'Lies das Dokument der Quelle mit read_document.'
+      )
+    }
+    if (isCapturePending(doc)) {
+      throw new ServiceError(
+        'document_needs_capture',
+        'Dieses Dokument hat noch keinen Volltext — der Mensch muss die PDF nachlegen.',
+        'Warte auf den Capture, dann read_document.'
+      )
+    }
+    const anchored = resolveQuoteAnchors(doc.text, {
+      startAnchor: opts.startAnchor!,
+      endAnchor: opts.endAnchor,
+      nearOffset: opts.nearOffset,
+      minChars: opts.minChars,
+      maxChars: opts.maxChars,
+    })
+    if (!anchored.ok) {
+      throw new ServiceError(
+        'quote_anchor_failed',
+        anchored.message,
+        'Übergib die exakten ersten 3–6 Wörter aus read_document als quote_start_anchor und die letzten 3–6 Wörter als quote_end_anchor.'
+      )
+    }
+    return {
+      quote: anchored.quote,
+      documentId: doc.id,
+      quoteStart: anchored.start,
+      quoteEnd: anchored.end,
+      method: 'anchor_exact',
+    }
+  }
+
+  if (hasOffsets) {
+    const targetDocId = opts.explicitDocId ?? source.document_id
+    if (!targetDocId) {
+      throw new ServiceError(
+        'document_not_found',
+        'quote_start/quote_end angegeben, aber diese Quelle besitzt kein gespeichertes Dokument.',
+        'Rufe zuerst fetch_source oder read_document auf oder übergib eine gültige document_id dieser Quelle.'
+      )
+    }
+    const doc = repo.getDocument(targetDocId)
+    if (!doc || doc.project_id !== source.project_id) {
+      throw new ServiceError(
+        'document_not_found',
+        `Dokument ${targetDocId} liegt nicht in diesem Projekt.`,
+        'Lies das Dokument der Quelle mit read_document und nimm Offsets aus diesem Projekt.'
+      )
+    }
+    if (isCapturePending(doc)) {
+      throw new ServiceError(
+        'document_needs_capture',
+        'Dieses Dokument hat noch keinen Volltext — der Mensch muss die PDF nachlegen.',
+        'Warte auf den Capture, dann read_document.'
+      )
+    }
+    const start = opts.quoteStart!
+    const end = opts.quoteEnd!
+    if (end > doc.char_len) {
+      throw new ServiceError(
+        'quote_range_invalid',
+        `quote_end=${end} liegt hinter dem Dokumentende (${doc.char_len} Zeichen).`,
+        `Wähle quote_start/quote_end innerhalb von 0–${doc.char_len} aus read_document.`
+      )
+    }
+    const sliced = doc.text.slice(start, end)
+    if (sliced.trim().length < opts.minChars) {
+      throw new ServiceError(
+        'quote_too_short',
+        `Der Bereich ${start}–${end} enthält nur ${sliced.trim().length} Zeichen (mindestens ${opts.minChars} nötig).`,
+        'Vergrößere den Offset-Bereich auf einen vollständigen Belegsatz.'
+      )
+    }
+    if (sliced.length > opts.maxChars) {
+      throw new ServiceError(
+        'quote_too_long',
+        `Der Bereich ${start}–${end} umfasst ${sliced.length} Zeichen (höchstens ${opts.maxChars}).`,
+        'Verkleinere den Offset-Bereich auf die konkrete Belegstelle.'
+      )
+    }
+    if (opts.rawQuote && opts.rawQuote.trim() !== sliced.trim()) {
+      throw new ServiceError(
+        'quote_mismatch',
+        `Der übergebene Text stimmt nicht mit Position ${start}–${end} überein.\nDort steht: "${sliced.slice(0, 200)}"`,
+        'Lass den Zitattext weg — der Server schneidet ihn aus quote_start/quote_end selbst heraus.'
+      )
+    }
+    return {
+      quote: sliced,
+      documentId: doc.id,
+      quoteStart: start,
+      quoteEnd: end,
+      method: 'offset_exact',
+    }
+  }
+
+  const trimmed = (opts.rawQuote ?? '').trim()
+  if (trimmed.length < opts.minChars) {
+    throw new ServiceError(
+      'quote_too_short',
+      `Das Zitat enthält nur ${trimmed.length} Zeichen (mindestens ${opts.minChars} nötig).`,
+      opts.toolHint
+    )
+  }
+
+  if (sourceDoc) {
+    if (isCapturePending(sourceDoc)) {
+      throw new ServiceError(
+        'document_needs_capture',
+        'Das Dokument dieser Quelle wartet noch auf den Volltext-Capture.',
+        'Erfinde kein Zitat. Warte auf den Capture und nutze danach read_document + Offsets.'
+      )
+    }
+    const exactAt = sourceDoc.text.indexOf(trimmed)
+    if (exactAt >= 0) {
+      return {
+        quote: sourceDoc.text.slice(exactAt, exactAt + trimmed.length),
+        documentId: sourceDoc.id,
+        quoteStart: exactAt,
+        quoteEnd: exactAt + trimmed.length,
+        method: 'document_substring',
+      }
+    }
+    const docMatch = quoteInSource(trimmed, sourceDoc.text, 0.9)
+    if (docMatch.found && (docMatch.method === 'exact' || docMatch.method === 'normalized' || docMatch.score >= 0.92)) {
+      return {
+        quote: trimmed,
+        documentId: sourceDoc.id,
+        quoteStart: null,
+        quoteEnd: null,
+        method: 'document_normalized',
+      }
+    }
+    // Auch bereits verifizierte Belege dieser Quelle (z. B. source.verbatim_quote) prüfen
+    const existingQuotes = [
+      source.verbatim_quote,
+      ...repo
+        .listExtractions(source.project_id)
+        .filter((e) => e.source_id === source.id)
+        .map((e) => e.verbatim_quote),
+    ].join('\n\n')
+    const existingMatch = quoteInSource(trimmed, existingQuotes, 0.9)
+    if (existingMatch.found) {
+      return {
+        quote: trimmed,
+        documentId: sourceDoc.id,
+        quoteStart: null,
+        quoteEnd: null,
+        method: 'source_quote_match',
+      }
+    }
+    throw new ServiceError(
+      'quote_not_in_source',
+      'Das angegebene Zitat steht NICHT im gespeicherten Quelltext dieser Quelle (Halluzinations-/Paraphrasen-Schutz).',
+      `Rufe read_document mit document_id="${sourceDoc.id}" auf und übergib quote_start und quote_end — der Server schneidet das Zitat selbst aus.`
+    )
+  }
+
+  // Quelle ohne gespeichertes Dokument (z. B. Scan ohne Textschicht oder direkter Beleg):
+  return {
+    quote: trimmed,
+    documentId: null,
+    quoteStart: null,
+    quoteEnd: null,
+    method: 'unbacked_manual',
+  }
+}
+
+export function recordExtraction(
+  repo: Repo,
+  rawInput: unknown,
+  actor: string
+): { extraction: Extraction; source: Source; method: string; hint: string } {
+  const input = parseOrThrow(extractionInputSchema, rawInput, 'extraction_invalid')
+  const source = repo.getSource(input.source_id)
+  if (!source) {
+    throw new ServiceError(
+      'source_not_found',
+      `Quelle ${input.source_id} existiert nicht.`,
+      'Rufe get_project_state oder search_sources auf und nimm eine gültige source_id.'
+    )
+  }
+  assertCorpusWritable(repo, source.project_id)
+  if (source.review_status === 'rejected') {
+    throw new ServiceError(
+      'source_rejected',
+      `Quelle ${source.id} ist abgelehnt — keine weiteren Extraktionen möglich.`,
+      'Wähle eine gültige Quelle aus diesem Projekt.'
+    )
+  }
+
+  const sqId = input.sub_question_id?.trim() || null
+  if (sqId) {
+    const sq = repo.getSubQuestion(sqId)
+    if (!sq || sq.project_id !== source.project_id) {
+      throw new ServiceError(
+        'subquestion_not_found',
+        `Teilfrage ${sqId} existiert in diesem Projekt nicht.`,
+        'Nimm eine sub_question_id aus get_coverage_gaps oder lass sie weg.'
+      )
+    }
+  }
+
+  const verified = resolveVerifiedDocumentSlice(repo, source, {
+    explicitDocId: input.document_id,
+    quoteStart: input.quote_start,
+    quoteEnd: input.quote_end,
+    startAnchor: input.quote_start_anchor,
+    endAnchor: input.quote_end_anchor,
+    nearOffset: input.near_offset,
+    rawQuote: input.verbatim_quote,
+    minChars: 20,
+    maxChars: 2000,
+    toolHint: 'Übergib quote_start_anchor + quote_end_anchor (oder quote_start + quote_end) aus read_document, damit der Server das Zitat selbst ausschneidet.',
+  })
+
+  const extraction = repo.addExtraction({
+    source_id: source.id,
+    reasoning_freetext: input.reasoning_freetext.trim(),
+    extracted_fact: input.extracted_fact.trim(),
+    verbatim_quote: verified.quote,
+    quote_locator: input.quote_locator?.trim() || null,
+    document_id: verified.documentId,
+    quote_start: verified.quoteStart,
+    quote_end: verified.quoteEnd,
+    actor,
+  })
+
+  const updatedSource = sqId ? repo.addSourceSubQuestion(source.id, sqId, actor) : repo.getSource(source.id)!
+  return {
+    extraction,
+    source: updatedSource,
+    method: verified.method,
+    hint:
+      verified.method === 'unbacked_manual'
+        ? 'Extraktion gespeichert (Quelle ohne Volltext-Dokument — menschlich auf dem Human Desk prüfen).'
+        : 'Extraktion im Quelltext verifiziert und gespeichert.',
+  }
+}
+
+export function assignSource(
+  repo: Repo,
+  rawInput: unknown,
+  actor: string
+): Source {
+  const input = parseOrThrow(assignSourceSchema, rawInput, 'assign_invalid')
+  const source = repo.getSource(input.source_id)
+  if (!source) {
+    throw new ServiceError(
+      'source_not_found',
+      `Quelle ${input.source_id} existiert nicht.`,
+      'Rufe get_project_state auf und nimm eine gültige source_id.'
+    )
+  }
+  assertCorpusWritable(repo, source.project_id)
+
+  const listProvided = input.sub_question_ids !== undefined
+  const targetIds = listProvided
+    ? [...new Set(input.sub_question_ids!.map((s) => s.trim()).filter(Boolean))]
+    : input.sub_question_id && input.sub_question_id.trim()
+      ? [input.sub_question_id.trim()]
+      : []
+
+  for (const sqId of targetIds) {
+    const sq = repo.getSubQuestion(sqId)
+    if (!sq) {
+      throw new ServiceError(
+        'subquestion_not_found',
+        `Teilfrage ${sqId} existiert nicht.`,
+        'Rufe get_coverage_gaps auf und verwende eine gültige sub_question_id aus diesem Projekt.'
+      )
+    }
+    if (sq.project_id !== source.project_id) {
+      throw new ServiceError(
+        'subquestion_project_mismatch',
+        `Teilfrage ${sqId} gehört zu Projekt ${sq.project_id}, Quelle zu ${source.project_id}.`,
+        'Verwende nur Teilfragen desselben Projekts.'
+      )
+    }
+  }
+
+  if (input.mode === 'add' && targetIds.length > 0) {
+    const merged = [...new Set([...sourceSubQuestionIds(source), ...targetIds])]
+    return repo.setSourceSubQuestions(source.id, merged, actor)
+  }
+  return repo.setSourceSubQuestions(source.id, targetIds, actor)
+}
 
 export function linkClaim(repo: Repo, rawInput: unknown, actor: string): { claim_id: string; link: ClaimSourceLink } {
   const input = parseOrThrow(linkInputSchema, rawInput, 'link_invalid')
   assertProject(repo, input.project_id)
+  assertCorpusWritable(repo, input.project_id)
 
   if (input.claim_id) {
     const existing = repo.getClaim(input.claim_id)
@@ -1557,9 +2094,63 @@ export function linkClaim(repo: Repo, rawInput: unknown, actor: string): { claim
     )
   }
 
-  // Claim-Anlage und Belegkante als EINE Einheit: scheitert die Kante (z. B. unbekannte
-  // source_id), darf kein unbelegter Waisen-Claim zurückbleiben, der das Gate dauerhaft
-  // blockiert (Review-Finding).
+  const source = repo.getSource(input.source_id)
+  if (!source) {
+    throw new ServiceError(
+      'link_failed',
+      `source ${input.source_id} not found`,
+      'Prüfe zuerst, ob die source_id existiert (search_sources oder get_project_state), und rufe dann erneut auf. Es wurde weder ein Claim noch eine Belegkante angelegt.'
+    )
+  }
+  if (source.project_id !== input.project_id) {
+    throw new ServiceError(
+      'link_failed',
+      `Quelle ${source.id} gehört zu Projekt ${source.project_id}, nicht zu ${input.project_id}.`,
+      'Verknüpfe nur Quellen aus demselben Projekt.'
+    )
+  }
+  if (source.review_status === 'rejected') {
+    throw new ServiceError(
+      'source_rejected',
+      `Quelle ${source.id} ist abgelehnt und darf keine Aussage belegen.`,
+      'Wähle eine nicht abgelehnte Quelle für link_claim_to_source.'
+    )
+  }
+
+  const verified = resolveVerifiedDocumentSlice(repo, source, {
+    explicitDocId: input.document_id,
+    quoteStart: input.quote_start,
+    quoteEnd: input.quote_end,
+    startAnchor: input.quote_start_anchor,
+    endAnchor: input.quote_end_anchor,
+    nearOffset: input.near_offset,
+    rawQuote: input.quote_span,
+    minChars: 10,
+    maxChars: 2000,
+    toolHint: 'Übergib quote_start_anchor + quote_end_anchor (oder quote_start + quote_end) auf das gespeicherte Dokument oder ein wörtliches Zitat aus dieser Quelle.',
+  })
+
+  // Besitzt die Quelle kein Dokument, muss quote_span dennoch in den erfassten Belegzitaten der Quelle stehen!
+  if (verified.method === 'unbacked_manual') {
+    const knownQuotes = [
+      source.verbatim_quote,
+      ...repo
+        .listExtractions(source.project_id)
+        .filter((e) => e.source_id === source.id)
+        .map((e) => e.verbatim_quote),
+    ].join('\n\n')
+    const match = quoteInSource(verified.quote, knownQuotes, 0.85)
+    if (!match.found) {
+      throw new ServiceError(
+        'claim_quote_not_in_source',
+        'quote_span ist nicht durch das wörtliche Zitat (oder eine Extraktion) dieser Quelle gedeckt.',
+        'Verwende einen wörtlichen Ausschnitt aus dem Belegzitat der Quelle — erfinde keinen neuen Wortlaut.'
+      )
+    }
+  }
+
+  // Claim-Anlage und Belegkante als EINE Einheit: scheitert die Kante, darf kein
+  // unbelegter Waisen-Claim zurückbleiben, der das Gate dauerhaft blockiert.
   try {
     return repo.runInTransaction(() => {
       const claimId =
@@ -1573,7 +2164,10 @@ export function linkClaim(repo: Repo, rawInput: unknown, actor: string): { claim
       const link = repo.linkClaimToSource({
         claim_id: claimId,
         source_id: input.source_id,
-        quote_span: input.quote_span,
+        quote_span: verified.quote,
+        document_id: verified.documentId,
+        quote_start: verified.quoteStart,
+        quote_end: verified.quoteEnd,
         support_type: input.support_type,
         confidence: input.confidence ?? null,
         actor,
@@ -1698,14 +2292,25 @@ export function computeCoverage(repo: Repo, projectId: string): CoverageReport {
   const activeSources = sources.filter((s) => s.review_status !== 'rejected')
   const signed = (s: (typeof activeSources)[number]) => s.review_status === 'human_signed'
 
+  for (const s of activeSources.filter((s) => s.is_retracted === 1)) {
+    add({
+      kind: 'source_retracted',
+      entity_id: s.id,
+      label: s.title,
+      detail: `Publikation wurde zurückgezogen (Retracted). ${s.retraction_note ?? ''}`.trim(),
+      next_action:
+        'Lehne die zurückgezogene Quelle auf dem Human Desk ab und ersetze ihre Aussagen durch eine gültige Studie.',
+    })
+  }
+
   if (activeSubQuestions.length > 0) {
-    for (const s of activeSources.filter((s) => !s.sub_question_id)) {
+    for (const s of activeSources.filter((s) => sourceSubQuestionIds(s).length === 0)) {
       add({
         kind: 'source_unassigned',
         entity_id: s.id,
         label: s.title,
         detail: 'Quelle ist keiner Teilfrage zugeordnet und zählt daher nirgends zur Abdeckung.',
-        next_action: 'Mit assign_source einer Teilfrage zuordnen — oder die Quelle begründet ausschließen.',
+        next_action: 'Mit assign_source einer oder mehreren Teilfragen zuordnen — oder die Quelle begründet ausschließen.',
       })
     }
   }
@@ -1796,7 +2401,7 @@ export function computeCoverage(repo: Repo, projectId: string): CoverageReport {
   const brief = repo.getAdoptedBrief(projectId)
   if (brief?.min_empirical != null && brief.min_empirical > 0) {
     const empirical = activeSources.filter(
-      (s) => s.source_kind === 'empirical' && (s.quote_verified === 1 || signed(s))
+      (s) => s.is_retracted !== 1 && s.source_kind === 'empirical' && (s.quote_verified === 1 || signed(s))
     )
     if (empirical.length < brief.min_empirical) {
       add({
@@ -1813,7 +2418,7 @@ export function computeCoverage(repo: Repo, projectId: string): CoverageReport {
     const from = brief.year_from ?? 1500
     const to = brief.year_to ?? 2100
     const inRange = activeSources.filter(
-      (s) => s.year != null && s.year >= from && s.year <= to && (s.quote_verified === 1 || signed(s))
+      (s) => s.is_retracted !== 1 && s.year != null && s.year >= from && s.year <= to && (s.quote_verified === 1 || signed(s))
     )
     if (inRange.length === 0) {
       add({
@@ -1845,7 +2450,7 @@ export function computeCoverage(repo: Repo, projectId: string): CoverageReport {
     sources_verified: verifiedCount,
     sources_quote_failed: activeSources.filter((s) => s.quote_verified === 0 && !signed(s)).length,
     sources_quote_unchecked: activeSources.filter((s) => s.quote_verified === null && !signed(s)).length,
-    sources_unassigned: activeSubQuestions.length > 0 ? activeSources.filter((s) => !s.sub_question_id).length : 0,
+    sources_unassigned: activeSubQuestions.length > 0 ? activeSources.filter((s) => sourceSubQuestionIds(s).length === 0).length : 0,
     claims_total: claims.length,
     claims_unlinked: unlinkedClaims.length,
     links_total: links.length,

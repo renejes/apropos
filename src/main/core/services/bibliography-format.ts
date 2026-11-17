@@ -1,4 +1,5 @@
 import type { BibEntryType, Source } from '../../../shared/types'
+import { creatorToBibtex, creatorToRis } from '../../../shared/authors'
 
 export type LocatorStyle = 'apa' | 'dgps'
 export type BibliographyType = BibEntryType | 'incollection'
@@ -32,16 +33,12 @@ function bibField(value: string): string {
 export function authorsBib(authorsJson: string | null): string {
   if (!authorsJson) return ''
   try {
-    const authors = JSON.parse(authorsJson) as string[]
+    const authors = JSON.parse(authorsJson) as unknown
+    if (!Array.isArray(authors)) return ''
     return authors
-      .map((a) => {
-        const parts = a.trim().split(/\s+/)
-        if (parts.length === 1) return parts[0] ?? ''
-        const family = parts[parts.length - 1]
-        const given = parts.slice(0, -1).join(' ')
-        return `${family}, ${given}`
-      })
-      .filter(Boolean)
+      .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+      .map((a) => creatorToBibtex(a))
+      .filter((a): a is string => Boolean(a))
       .join(' and ')
   } catch {
     return ''
@@ -107,14 +104,22 @@ function accessNote(source: Source, type: BibliographyType): string | null {
   return accessed ? `Zugriff am ${accessed}` : null
 }
 
-export function sourceToBibtex(source: Source): string {
+export function formatBibtexPdfFileField(pdfPath: string): string {
+  const escaped = pdfPath
+    .replace(/\\/g, '/')
+    .replace(/[{}]/g, '')
+    .replace(/([;:])/g, '\\$1')
+  return `:${escaped}:PDF`
+}
+
+export function sourceToBibtex(source: Source, opts?: { pdfPath?: string | null }): string {
   const key = source.citekey || `src${source.id.slice(0, 8)}`
   const type = bibliographyType(source)
   const fields: string[] = []
   const author = authorsBib(source.authors_json)
   const editor = authorsBib(source.editors_json)
-  if (author) fields.push(`  author = {${bibField(author)}}`)
-  if (editor) fields.push(`  editor = {${bibField(editor)}}`)
+  if (author) fields.push(`  author = {${author}}`)
+  if (editor) fields.push(`  editor = {${editor}}`)
   fields.push(`  title = {${bibField(source.title)}}`)
   if (type === 'article') pushBib(fields, 'journal', source.venue)
   if (type === 'incollection') pushBib(fields, 'booktitle', source.booktitle)
@@ -131,6 +136,9 @@ export function sourceToBibtex(source: Source): string {
   pushBib(fields, 'doi', source.doi)
   if (source.url) fields.push(`  url = {${source.url}}`)
   pushBib(fields, 'note', accessNote(source, type))
+  if (opts?.pdfPath?.trim()) {
+    fields.push(`  file = {${formatBibtexPdfFileField(opts.pdfPath.trim())}}`)
+  }
   return `@${type}{${key},\n${fields.join(',\n')}\n}`
 }
 
@@ -147,13 +155,8 @@ function risPeople(tag: string, authorsJson: string | null): string[] {
     if (!Array.isArray(authors)) return []
     return authors
       .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
-      .map((a) => {
-        const parts = a.trim().split(/\s+/)
-        if (parts.length === 1) return `${tag}  - ${parts[0]}`
-        const family = parts[parts.length - 1]
-        const given = parts.slice(0, -1).join(' ')
-        return `${tag}  - ${family}, ${given}`
-      })
+      .map((a) => creatorToRis(tag, a))
+      .filter((line): line is string => Boolean(line))
   } catch {
     return []
   }

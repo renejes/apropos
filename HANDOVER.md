@@ -3,7 +3,7 @@
 > Kontext für einen neuen Chat. Stand: **2026-09-18**.
 > Danach ohne die Git-History lesen zu müssen weiterarbeiten können.
 
-**Zuerst lesen:** [02 Status](documentation/02-project-status.md) · [08 Notebook](documentation/08-notebook.md) · bei Research-Läufen [03](documentation/03-next-steps.md).
+**Zuerst lesen:** [02 Status](documentation/02-project-status.md) · [08 Notebook](documentation/08-notebook.md) · [09 Research-Audit & Roadmap](documentation/09-research-audit-und-roadmap.md) · bei Research-Läufen [03](documentation/03-next-steps.md).
 
 ---
 
@@ -63,7 +63,7 @@ Eine Werkzeugdefinition (`mcp/server.ts`). Filter nur beim Spawn (`notebook-tool
 
 **Electron · React 18 · Tailwind v4 · better-sqlite3 (WAL lokal / DELETE im Sync-Ordner, FTS5) · `@cursor/sdk` 1.0.28 · MCP SDK 1.30 · Zod · Vitest · pdfjs-dist (Leser)**
 
-Schema **v20**. Tests **377**.
+Schema **v24**. Tests **420**.
 
 ```
 src/main/core/

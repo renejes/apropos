@@ -8,7 +8,7 @@
 | **Dokument** | 02 — Projekt-Status |
 | **Stand** | 2026-10-09 |
 
-**Dokument-Set:** [01 Implementationplan](01-implementationplan.md) · [02 diese Datei](02-project-status.md) · [03 Next Steps](03-next-steps.md) · [08 Notebook](08-notebook.md) · [HANDOVER](../HANDOVER.md) · Archiv: [04](done/04-feasability.md) · [05](done/05-market-research.md) · [06](done/06-eigene-research-engine.md) · [07](done/07-clients.md)
+**Dokument-Set:** [01 Implementationplan](01-implementationplan.md) · [02 diese Datei](02-project-status.md) · [03 Next Steps](03-next-steps.md) · [08 Notebook](08-notebook.md) · [09 Research-Audit & Roadmap](09-research-audit-und-roadmap.md) · [HANDOVER](../HANDOVER.md) · Archiv: [04](done/04-feasability.md) · [05](done/05-market-research.md) · [06](done/06-eigene-research-engine.md) · [07](done/07-clients.md)
 
 ---
 
@@ -22,7 +22,7 @@ Zwei Projektarten (`projects.kind`):
 |---|---|---|
 | Versprechen | Prüfbare Recherche: Brief, Offset-Zitate, Lücken, Sign-off, Schreibpaket | Quellen (PDF, YouTube) fragen, Antworten als **bearbeitbare** Markdown-Notizen, HTML-Artefakte |
 | Brief / Gates | ja | nein |
-| UI | Chat links; rechts Plan, Agent-Desk, Human Desk, Bericht | Quellen/Notizen links, Chat+Notiz-Tabs in der Mitte |
+| UI | Chat links; rechts Plan, Agent-Desk, Human Desk, Synthese, Karte, Träger, Bericht | Quellen/Notizen links, Chat+Notiz-Tabs in der Mitte |
 | Details | dieser Text | [08 Notebook](08-notebook.md) |
 
 Leitprinzip (beide): KI-Einträge sind **Behauptungen mit Status**, keine Wahrheit. Kein Werkzeug kann `human_signed` setzen. Was als Zitat in einen Bericht soll, braucht Offsets — der Server schneidet den Text. Berichte und BibTeX enthalten nur übernommene Quellen.
@@ -35,8 +35,8 @@ Zwei Lieferformen im Research-Modus, ein Korpus: Blogs (Frame) und wissenschaftl
 
 | | |
 |---|---|
-| Schema | **v21** (Impressum: Band, Heft, Seiten, Verlag, Ort, Auflage, Herausgeber, Bandtitel; davor v20 `biblio_suggestions`) |
-| Tests | **385** (Vitest) |
+| Schema | **v24** (Retraction-Guard + Studienmethodik; v23 Offset-/Anker-Provenienz für Extractions/Claims, `n:m` Quelle↔Teilfragen, PDF-Page-Labels; v22 `penwright_dir` + `external_path`) |
+| Tests | **420** (Vitest, 53 Testdateien) |
 | MCP-SDK | `@modelcontextprotocol/sdk` **1.30** |
 | Agent | `@cursor/sdk` **1.0.28**, Runtime `local` |
 | Runtime | Electron **39** (Node-22-ABI für `better-sqlite3`) |
@@ -54,7 +54,7 @@ Typecheck und Unit-Tests sind grün. Smoke (`npm run smoke`) prüft den MCP-HTTP
 4. Im Chat den Brief erarbeiten; er erscheint unter **Plan**. Du bestätigst (`adopt_research_brief`). **YOLO** (Composer-Menü): Briefing bleibt, danach Suche ohne Nachfragen — Offsets und Sign-off bleiben.
 5. Erst danach suchen: eigener Korpus und verwandte Projekte, dann **Zotero** (`search_zotero`, PDF mit `ingest_zotero_pdf`), dann Literaturregister und WebSearch gegen den Plan. An einer übernommenen DOI: `snowball_literature`. Pro offener Teilfrage wenige passende Treffer, nicht die ganze Welle. Nach jeder Welle `reflect_search`, **bevor** erneut gesucht wird. Querverweise und Sackgassen: **Arbeitsnotizen** unter Plan (`NOTES.md`) — kein Beleg.
 6. Ordner landen auf dem **Agent-Desk** (zuschauen) und dem **Human Desk** (**Übernehmen** / Ablehnen). Citekey und Typ stehen in der Akte. **Titelangaben** (Band, Seiten, Verlag, Ort) füllst du, wo Crossref leer bleibt. Ohne DOI kann die KI einen Crossref-Vorschlag legen — **Metadaten übernehmen** ist extra. Nur du setzt beides. Ein gesetzter Typ bleibt auch ohne DOI.
-7. Bericht nur aus `human_signed`. Offene Ordner werden nicht zitiert. Export: Provenienz-Markdown, **BibTeX und RIS (nur übernommen)**, **Nach Zotero**, Easy Writing. Deutscher Fundstellen-Locator `S. 12`. Ein deutsches Paper setzt im Easy-Writing-Manifest den Stilnamen `deutsche-gesellschaft-fur-psychologie`.
+7. Bericht nur aus `human_signed` (zurückgezogene Studien sind gesperrt). Offene Ordner werden nicht zitiert. **Direkter Schreibweg nach Penwright (ohne Zotero):** Einmal den Penwright-Projektordner unter *Plan* verknüpfen → jedes Übernehmen aktualisiert live `references.bib` (mit verlinkten PDFs ohne Kopie) und `apropos-dossier.md` (Synthese-Matrix, `@citekey[S. X]`, Zitate, Tabus). Daneben weiterhin: Provenienz-Markdown, BibTeX/RIS, Nach Zotero, Easy Writing.
 
 Ohne adoptierten Brief: `brief_required` für Suche und Netzabruf. Uploads brauchen keinen Brief.
 

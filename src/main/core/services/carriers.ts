@@ -43,7 +43,7 @@ function assertProject(repo: Repo, projectId: string): void {
   }
 }
 
-const LITERATURE_BACKENDS = new Set(['openalex', 'crossref', 'europepmc', 'arxiv', 'semanticscholar', 'openaire'])
+const LITERATURE_BACKENDS = new Set(['openalex', 'crossref', 'europepmc', 'pubmed', 'arxiv', 'semanticscholar', 'openaire'])
 
 const SLD = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'edu'])
 
@@ -356,6 +356,7 @@ async function fetchContextPage(
     actor,
     origin: 'fetched',
     page_starts: fetched.pageStarts ?? null,
+    page_labels: fetched.pageLabels ?? null,
     status: 'used',
     document_role: role,
   })
