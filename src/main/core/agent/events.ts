@@ -9,8 +9,8 @@ function textFromBlocks(content: Array<{ type: string; text?: string }>): string
 }
 
 /**
- * SDK-Stream → schmale UI-Events. Unbekannte Felder in tool args/result ignorieren
- * (SDK: Schema der Payloads ist nicht stabil).
+ * SDK-Stream → schmale UI-Events. Unbekannte Felder in tool args/result und
+ * unbekannte zukünftige SDK-Event-Typen werden defensiv ignoriert.
  */
 export function mapSdkMessage(event: SDKMessage): AgentChatEvent[] {
   switch (event.type) {
@@ -31,9 +31,18 @@ export function mapSdkMessage(event: SDKMessage): AgentChatEvent[] {
     case 'status':
       return event.message ? [{ type: 'status', text: event.message }] : []
     case 'request':
-      return [{ type: 'request', text: 'Der Agent wartet auf eine Freigabe — in den Einstellungen Auto-Review prüfen oder in der Nachricht fortfahren.' }]
+      return [
+        {
+          type: 'request',
+          text: 'Der Agent hat eine Aktion außerhalb der Research-Werkzeuge angefragt (z. B. Shell oder Netz), die in apROPos blockiert ist. Gib ihm im Chat eine kurze Rückmeldung, wie er mit den Research-Werkzeugen fortfahren soll.',
+        },
+      ]
     case 'task':
       return event.text ? [{ type: 'status', text: event.text }] : []
+    case 'summary': {
+      const phase = event.status === 'running' ? 'started' : event.status === 'completed' ? 'completed' : 'error'
+      return [{ type: 'summary', phase, fallback: event.fallback === true ? true : undefined }]
+    }
     case 'usage': {
       const u = event.usage
       const inputTokens = u.inputTokens

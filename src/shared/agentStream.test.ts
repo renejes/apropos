@@ -23,7 +23,7 @@ describe('shortToolName', () => {
 
 describe('formatUsageLine', () => {
   it('formatiert Token-Zahlen kompakt', () => {
-    expect(formatUsageLine({ totalTokens: 1200, inputTokens: 800, outputTokens: 400 })).toBe('1200 Tokens · 800↓ · 400↑')
+    expect(formatUsageLine({ totalTokens: 1200, inputTokens: 800, outputTokens: 400 })).toBe('1.200 Tokens · 800↓ · 400↑')
     expect(formatUsageLine({})).toBe('')
   })
 })
@@ -59,11 +59,41 @@ describe('groupChatActivity', () => {
     expect(grouped.map((g) => g.kind)).toEqual(['activity', 'assistant', 'activity'])
   })
 
-  it('fasst Kontext-Zusammenfassen zu einer Zeile', () => {
+  it('fasst Kontext-Zusammenfassen zu einer Zeile (inkl. Fehler & Fallback)', () => {
     const items = reduceChatEvents([
       { type: 'summary', phase: 'started' },
-      { type: 'summary', phase: 'completed' },
+      { type: 'summary', phase: 'completed', fallback: true },
     ])
-    expect(items).toEqual([{ kind: 'summary', phase: 'completed' }])
+    expect(items).toEqual([{ kind: 'summary', phase: 'completed', fallback: true }])
+
+    const failed = reduceChatEvents([
+      { type: 'summary', phase: 'started' },
+      { type: 'summary', phase: 'error' },
+    ])
+    expect(failed).toEqual([{ kind: 'summary', phase: 'error', fallback: undefined }])
+  })
+
+  it('streamt assistant_delta und finalisiert ohne Duplikate beim finalen assistant-Block', () => {
+    const mid = reduceChatEvents([
+      { type: 'assistant_delta', text: 'Hallo ' },
+      { type: 'assistant_delta', text: 'Welt!' },
+    ])
+    expect(mid).toEqual([{ kind: 'assistant', text: 'Hallo Welt!', streaming: true }])
+
+    const done = reduceChatEvents([
+      { type: 'assistant_delta', text: 'Hallo ' },
+      { type: 'assistant_delta', text: 'Welt!' },
+      { type: 'assistant', text: 'Hallo Welt!' },
+    ])
+    expect(done).toEqual([{ kind: 'assistant', text: 'Hallo Welt!', streaming: false }])
+  })
+
+  it('streamt thinking_delta und finalisiert sauber mit thinking', () => {
+    const items = reduceChatEvents([
+      { type: 'thinking_delta', text: 'Prüfe ' },
+      { type: 'thinking_delta', text: 'Quellen…' },
+      { type: 'thinking', text: 'Prüfe Quellen…' },
+    ])
+    expect(items).toEqual([{ kind: 'thinking', text: 'Prüfe Quellen…', streaming: false }])
   })
 })

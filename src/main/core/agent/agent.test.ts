@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -11,7 +11,14 @@ import { describeEvidenceMap } from '../services/visual'
 import { mapSdkMessage } from './events'
 import { sessionPreamble, followUpPrefix, mentionContext, notebookPreamble, yoloDirective } from './instructions'
 import { defaultAgentSettings, loadAgentSettings, normalizeParamValues, saveAgentSettings } from './settings'
-import { localInboxUrl, projectWorkspace, removeProjectWorkspace, resolveInboxFile } from './workspace'
+import {
+  listSkills,
+  loadSkillContent,
+  resetSkillContent,
+  saveSkillContent,
+  stripSkillFrontmatter,
+} from './skills'
+import { localInboxUrl, projectWorkspace, removeProjectWorkspace, resolveInboxFile, syncSkillsToRegisteredWorkspaces } from './workspace'
 
 describe('Inbox-Pfade', () => {
   let root: string
@@ -247,7 +254,7 @@ describe('SDK-Event-Mapping und Arbeitsvertrag', () => {
     expect(text).toContain('draft_research_brief')
     expect(text).toContain('Arbeitstisch')
     expect(text).toContain('human_signed')
-    expect(text).toMatch(/Nicht wait_for_screening/)
+    expect(text).toMatch(/Nicht `?wait_for_screening`?/)
     expect(text).not.toMatch(/sofort search_literature/i)
   })
 
@@ -269,7 +276,7 @@ describe('SDK-Event-Mapping und Arbeitsvertrag', () => {
     expect(text).toContain('Als Notiz speichern')
     expect(text).toContain('list_corpus')
     expect(text).toContain('artifacts/')
-    expect(text).toMatch(/save_note nur/i)
+    expect(text).toMatch(/`?save_note`? nur/i)
     expect(text).not.toContain('draft_research_brief')
   })
 
@@ -299,6 +306,111 @@ describe('SDK-Event-Mapping und Arbeitsvertrag', () => {
       usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14, cacheReadTokens: 0, cacheWriteTokens: 0 },
     })
     expect(out).toEqual([{ type: 'usage', inputTokens: 10, outputTokens: 4, totalTokens: 14 }])
+  })
+
+  it('mappt Summary-Events (running, completed, fallback, error)', () => {
+    expect(
+      mapSdkMessage({
+        type: 'summary',
+        agent_id: 'a',
+        run_id: 'r',
+        status: 'running',
+      })
+    ).toEqual([{ type: 'summary', phase: 'started' }])
+
+    expect(
+      mapSdkMessage({
+        type: 'summary',
+        agent_id: 'a',
+        run_id: 'r',
+        status: 'completed',
+        fallback: true,
+      })
+    ).toEqual([{ type: 'summary', phase: 'completed', fallback: true }])
+
+    expect(
+      mapSdkMessage({
+        type: 'summary',
+        agent_id: 'a',
+        run_id: 'r',
+        status: 'error',
+      })
+    ).toEqual([{ type: 'summary', phase: 'error' }])
+  })
+
+  it('erzeugt bei unbeantwortetem request keinen falschen Auto-Review-Hinweis', () => {
+    const out = mapSdkMessage({
+      type: 'request',
+      agent_id: 'a',
+      run_id: 'r',
+      request: { kind: 'approval', tool: 'shell' },
+    } as never)
+    expect(out).toHaveLength(1)
+    expect(out[0]?.type).toBe('request')
+    if (out[0]?.type === 'request') {
+      expect(out[0].text).not.toMatch(/Auto-Review/i)
+    }
+  })
+
+  it('bettet benutzerdefinierten Skill-Inhalt ohne Frontmatter direkt ins Preamble ein', () => {
+    const custom = '---\nname: focused-research\ndescription: Custom\n---\n\n# Eigene Regeln\nImmer zuerst Primärquellen.'
+    const res = sessionPreamble({ projectId: 'p-1', title: 'T', researchQuestion: 'Q?', skillContent: custom })
+    expect(res).toContain('# Eigene Regeln')
+    expect(res).toContain('Immer zuerst Primärquellen.')
+    expect(res).not.toContain('name: focused-research')
+
+    const nb = notebookPreamble({ projectId: 'nb-1', title: 'N', skillContent: custom })
+    expect(nb).toContain('Immer zuerst Primärquellen.')
+    expect(nb).not.toContain('name: focused-research')
+  })
+})
+
+describe('Bearbeitbare Agent-Skills', () => {
+  let dataDir: string
+  let wsRoot: string
+  const prevData = process.env.ROP_DATA_DIR
+  const prevRoot = process.env.ROP_AGENT_ROOT
+
+  afterEach(() => {
+    if (prevData === undefined) delete process.env.ROP_DATA_DIR
+    else process.env.ROP_DATA_DIR = prevData
+    if (prevRoot === undefined) delete process.env.ROP_AGENT_ROOT
+    else process.env.ROP_AGENT_ROOT = prevRoot
+    if (dataDir) rmSync(dataDir, { recursive: true, force: true })
+    if (wsRoot) rmSync(wsRoot, { recursive: true, force: true })
+  })
+
+  it('entfernt YAML-Frontmatter sauber', () => {
+    expect(stripSkillFrontmatter('---\nname: x\n---\n\nHallo')).toBe('Hallo')
+    expect(stripSkillFrontmatter('Ohne Frontmatter')).toBe('Ohne Frontmatter')
+  })
+
+  it('speichert, listet, synchronisiert in Workspaces und setzt auf Standard zurück', () => {
+    dataDir = mkdtempSync(join(tmpdir(), 'rop-skills-data-'))
+    wsRoot = mkdtempSync(join(tmpdir(), 'rop-skills-ws-'))
+    process.env.ROP_DATA_DIR = dataDir
+    process.env.ROP_AGENT_ROOT = wsRoot
+
+    const ws = projectWorkspace('proj-sync', wsRoot)
+    const before = listSkills()
+    expect(before.every((s) => !s.customized)).toBe(true)
+
+    const custom = '---\nname: focused-research\n---\n\n# Custom Research Skill'
+    const saved = saveSkillContent('research', custom)
+    expect(saved.customized).toBe(true)
+    expect(loadSkillContent('research')).toBe(saved.content)
+    expect(saved.content).toContain('# Custom Research Skill')
+
+    syncSkillsToRegisteredWorkspaces()
+    const primary = join(ws, '.cursor', 'skills', 'focused-research', 'SKILL.md')
+    const fallback = join(ws, 'skills', 'focused-research', 'SKILL.md')
+    const skillFile = existsSync(primary) ? primary : fallback
+    const wsSkill = readFileSync(skillFile, 'utf-8')
+    expect(wsSkill).toBe(saved.content)
+
+    const reset = resetSkillContent('research')
+    expect(reset.customized).toBe(false)
+    expect(reset.content).toBe(reset.defaultContent)
   })
 })
 

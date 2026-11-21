@@ -1,28 +1,69 @@
 @import 'tailwindcss';
-@import 'material-symbols/rounded.css';
 
 /*
- * Familie zu Easy Writing: weiße Fläche, schwarze Linie, wenig Chrome.
- * Farbe nur, wo sie Bedeutung trägt (Status, Graph, Lücke, Tabu).
- * Leseschrift für Inhalte; Mono für Queries, Citekeys, Offsets, Audit.
+ * Gemeinsame Suite-Optik (Sprechblatt / apROPos / Penwright):
+ * Ruhiger Schreibtisch-und-Papier-Stil (#f1f2f5 / #f8f8fa / #ffffff),
+ * weiche Radien (8 / 12 / 16 px), Lucide-Icons.
+ * Fokusfarbe für apROPos: Himmelblau (#0284c7, Hover #0369a1).
  */
+:root {
+  --desk-bg: #f1f2f5;
+  --sidebar-bg: #f8f8fa;
+  --sidebar-border: #e3e4ea;
+  --paper-bg: #ffffff;
+  --paper-border: #e4e5eb;
+  --ink-primary: #18181b;
+  --ink-secondary: #52525b;
+  --ink-muted: #71717a;
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-soft: #f0f9ff;
+  --accent-border: #bae6fd;
+  --accent-ring: rgba(2, 132, 199, 0.16);
+  --ok-green: #059669;
+  --danger-red: #dc2626;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Flächen & Text (identisch zu Sprechblatt) */
+  --color-desk: #f1f2f5;
+  --color-sidebar: #f8f8fa;
   --color-bg: #ffffff;
-  --color-fg: #111111;
-  --color-muted: #666666;
-  --color-line: #111111;
-  --color-hairline: #dddddd;
-  --color-ok: #0f7a3a;
-  --color-ok-bg: #eef8f1;
-  --color-warn: #9a5b00;
-  --color-warn-bg: #fff6e8;
-  --color-bad: #b42318;
-  --color-bad-bg: #fdecea;
-  --color-info: #185fa5;
-  --color-info-bg: #eef4fb;
-  --color-wash: #f5f5f5;
+  --color-fg: #18181b;
+  --color-secondary: #52525b;
+  --color-muted: #71717a;
+  --color-line: #e3e4ea;
+  --color-hairline: #e4e5eb;
+  --color-wash: #f4f5f8;
+
+  /* Fokusfarbe apROPos: Himmelblau */
+  --color-accent: #0284c7;
+  --color-accent-hover: #0369a1;
+  --color-accent-soft: #f0f9ff;
+  --color-accent-border: #bae6fd;
+
+  /* Semantische Statusfarben (klar von Himmelblau abgesetzt) */
+  --color-ok: #059669;
+  --color-ok-bg: #ecfdf5;
+  --color-ok-border: #a7f3d0;
+  --color-warn: #b45309;
+  --color-warn-bg: #fffbeb;
+  --color-warn-border: #fde68a;
+  --color-bad: #dc2626;
+  --color-bad-bg: #fef2f2;
+  --color-bad-border: #fecaca;
+  --color-info: #4338ca;
+  --color-info-bg: #eef2ff;
+  --color-info-border: #c7d2fe;
+  --color-violet: #6d28d9;
+  --color-violet-bg: #f5f3ff;
+  --color-violet-border: #ddd6fe;
 }
 
 html,
@@ -32,77 +73,77 @@ body,
 }
 
 body {
-  background: var(--color-bg);
-  color: var(--color-fg);
+  background: var(--desk-bg);
+  color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
-.material-symbols-rounded {
-  font-variation-settings:
-    'FILL' 0,
-    'wght' 400,
-    'GRAD' 0,
-    'opsz' 20;
-  font-size: 18px;
-  line-height: 1;
-  vertical-align: middle;
-  user-select: none;
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
 
-.icon-sm {
-  font-size: 16px;
-}
-.icon-lg {
-  font-size: 28px;
-}
-.icon-fill {
-  font-variation-settings:
-    'FILL' 1,
-    'wght' 400,
-    'GRAD' 0,
-    'opsz' 20;
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
 }
 
 .field {
   font: inherit;
-  color: inherit;
-  background: var(--color-bg);
-  border: 1px solid var(--color-line);
-  padding: 0.35rem 0.5rem;
-  border-radius: 0;
+  color: var(--ink-primary);
+  background: var(--paper-bg);
+  border: 1px solid var(--sidebar-border);
+  padding: 0.42rem 0.65rem;
+  border-radius: 9px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.field::placeholder {
+  color: var(--ink-muted);
 }
 
 .field:focus,
 .field:focus-visible {
-  outline: 1px solid var(--color-line);
-  outline-offset: 0;
-  background: var(--color-bg);
-  color: var(--color-fg);
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  background: var(--paper-bg);
+  color: var(--ink-primary);
 }
 
 .field:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .codeblock {
-  background: var(--color-fg);
-  color: var(--color-bg);
+  background: #18181b;
+  color: #f4f4f5;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.55;
-  padding: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
   overflow-x: auto;
 }
 
 *::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
 }
 *::-webkit-scrollbar-thumb {
-  background: #bbbbbb;
+  background: #cfd2dc;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #b0b5c4;
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -131,7 +172,6 @@ body {
 }
 
 .pdf-text-layer ::selection {
-  background: rgba(24, 95, 165, 0.28);
+  background: rgba(2, 132, 199, 0.25);
   color: transparent;
 }
-

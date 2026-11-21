@@ -4,9 +4,13 @@ import {
   Agent,
   AgentBusyError,
   AgentNotFoundError,
+  AuthenticationError,
+  ConfigurationError,
   Cursor,
   CursorAgentError,
   JsonlLocalAgentStore,
+  NetworkError,
+  RateLimitError,
 } from '@cursor/sdk'
 import { disableIncompatibleSdkNatives } from './electron-natives'
 import type { ModelSelection, SDKAgent, SDKCustomTool, SDKJsonValue, SDKModel, Run, InteractionUpdate } from '@cursor/sdk'
@@ -25,6 +29,8 @@ import type {
   AgentSessionResult,
   AgentSessionsSnapshot,
   AgentSettings,
+  AgentSkillInfo,
+  AgentSkillKind,
 } from '../../../shared/agent'
 import { APP_NAME } from '../../../shared/brand'
 import {
@@ -51,7 +57,8 @@ import {
   rememberedAgentId,
   saveAgentSettings,
 } from './settings'
-import { listInboxFiles, projectWorkspace, uniqueInboxName } from './workspace'
+import { listSkills, loadSkillContent, resetSkillContent, saveSkillContent } from './skills'
+import { listInboxFiles, projectWorkspace, syncSkillsToRegisteredWorkspaces, uniqueInboxName } from './workspace'
 import {
   deleteTranscript,
   loadOrMigrateIndex,
@@ -77,8 +84,28 @@ interface BoundAgent {
 }
 
 function errText(err: unknown): string {
-  if (err instanceof CursorAgentError) return err.message
+  if (err instanceof AuthenticationError) {
+    return 'Cursor-Anmeldung ungültig oder abgelaufen. Bitte unter Einstellungen neu anmelden.'
+  }
+  if (err instanceof RateLimitError) {
+    return 'Cursor-Rate-Limit erreicht. Bitte kurz warten und erneut senden.'
+  }
+  if (err instanceof NetworkError) {
+    return `Netzwerkfehler beim Start des Agenten: ${err.message}`
+  }
+  if (err instanceof ConfigurationError) {
+    return `Konfigurationsfehler beim Start des Agenten: ${err.message}`
+  }
+  if (err instanceof CursorAgentError) {
+    return err.isRetryable
+      ? `Startfehler (erneut versuchbar): ${err.message}`
+      : `Startfehler: ${err.message}`
+  }
   return err instanceof Error ? err.message : String(err)
+}
+
+function isRetryableError(err: unknown): boolean {
+  return err instanceof CursorAgentError ? err.isRetryable : false
 }
 
 function toModelInfo(m: SDKModel): AgentModelInfo {
@@ -159,7 +186,11 @@ export class CursorAgentHost {
 
   private emit(projectId: string, event: AgentChatEvent): void {
     const session = this.bound.get(projectId)
-    const persist = event.type !== 'usage' && event.type !== 'follow_doc'
+    const persist =
+      event.type !== 'usage' &&
+      event.type !== 'follow_doc' &&
+      event.type !== 'assistant_delta' &&
+      event.type !== 'thinking_delta'
     if (session && persist) {
       session.history.push(event)
       if (
@@ -345,6 +376,22 @@ export class CursorAgentHost {
       yolo: typeof next.yolo === 'boolean' ? next.yolo : cur.yolo,
     })
     return this.getSettings()
+  }
+
+  listSkills(): AgentSkillInfo[] {
+    return listSkills()
+  }
+
+  saveSkill(kind: AgentSkillKind, content: string): AgentSkillInfo {
+    const updated = saveSkillContent(kind, content)
+    syncSkillsToRegisteredWorkspaces()
+    return updated
+  }
+
+  resetSkill(kind: AgentSkillKind): AgentSkillInfo {
+    const updated = resetSkillContent(kind)
+    syncSkillsToRegisteredWorkspaces()
+    return updated
   }
 
   history(projectId: string): AgentChatEvent[] {
@@ -533,12 +580,18 @@ export class CursorAgentHost {
         return p ? [{ id: p.id, title: p.title }] : []
       })
       const preamble = notebook
-        ? notebookPreamble({ projectId, title: project.title, linkedResearchTitle: linked?.title ?? null })
+        ? notebookPreamble({
+            projectId,
+            title: project.title,
+            linkedResearchTitle: linked?.title ?? null,
+            skillContent: loadSkillContent('notebook'),
+          })
         : sessionPreamble({
             projectId,
             title: project.title,
             researchQuestion: project.research_question,
             related,
+            skillContent: loadSkillContent('research'),
           })
       const body = session.fresh
         ? `${yoloBlock}${preamble}\n\n${followUpPrefix(projectId, attached, mentions)}${trimmed}`
@@ -549,8 +602,28 @@ export class CursorAgentHost {
       this.modelsCache = models.length ? models : this.modelsCache
       const model = selectionFrom(this.getSettings(), models)
       const onDelta = ({ update }: { update: InteractionUpdate }) => {
-        if (update.type === 'summary-started') this.emit(projectId, { type: 'summary', phase: 'started' })
-        else if (update.type === 'summary-completed') this.emit(projectId, { type: 'summary', phase: 'completed' })
+        if (update.type === 'text-delta') {
+          if (update.text) this.emit(projectId, { type: 'assistant_delta', text: update.text })
+        } else if (update.type === 'thinking-delta') {
+          if (update.text) this.emit(projectId, { type: 'thinking_delta', text: update.text })
+        } else if (update.type === 'summary-started') {
+          this.emit(projectId, { type: 'summary', phase: 'started' })
+        } else if (update.type === 'summary-completed') {
+          this.emit(projectId, {
+            type: 'summary',
+            phase: update.failed ? 'error' : 'completed',
+            fallback: update.fallback === true ? true : undefined,
+          })
+        } else if (update.type === 'turn-ended' && update.usage) {
+          const u = update.usage
+          const totalTokens = u.inputTokens + u.outputTokens
+          this.emit(projectId, {
+            type: 'usage',
+            inputTokens: u.inputTokens,
+            outputTokens: u.outputTokens,
+            totalTokens,
+          })
+        }
       }
 
       let run: Run
@@ -564,6 +637,7 @@ export class CursorAgentHost {
         }
       }
       session.run = run
+      console.log(`[apropos-agent] run started project=${projectId} agent=${session.agent.agentId} run=${run.id} model=${model.id} mode=${mode}`)
 
       const streaming = run.supports('stream')
         ? (async () => {
@@ -579,15 +653,86 @@ export class CursorAgentHost {
       const result = await run.wait()
       await streaming.catch(() => {})
       const status = result.status
+      if (status === 'error') {
+        console.error(`[apropos-agent] run failed project=${projectId} agent=${session.agent.agentId} run=${run.id}: ${result.result ?? 'unknown'}`)
+      }
+      const runError = status === 'error' ? `Lauf fehlgeschlagen: ${result.result || 'Unbekannter Fehler'}` : undefined
       this.emit(projectId, {
         type: 'run_end',
         status,
-        error: status === 'error' ? result.result ?? 'Lauf fehlgeschlagen' : undefined,
+        error: runError,
       })
-      return { ok: status === 'finished', error: status === 'error' ? result.result : undefined, agentId: session.agent.agentId }
+      return { ok: status === 'finished', error: runError, agentId: session.agent.agentId }
     } catch (err) {
-      this.emit(projectId, { type: 'run_end', status: 'error', error: errText(err) })
-      return { ok: false, error: errText(err) }
+      const msg = errText(err)
+      const retryable = isRetryableError(err)
+      console.error(`[apropos-agent] startup error project=${projectId} retryable=${retryable}:`, err)
+      this.emit(projectId, { type: 'run_end', status: 'error', error: msg })
+      return { ok: false, error: msg, retryable }
+    } finally {
+      const session = this.bound.get(projectId)
+      if (session) {
+        session.running = false
+        session.run = null
+        saveTranscript(session.cwd, session.sessionId, session.history)
+      }
+    }
+  }
+
+  /** Komprimiert den bisherigen Chat-Kontext über `agent.summarize()` (SDK 1.4+). */
+  async summarize(projectId: string): Promise<AgentSendResult> {
+    if (!(await this.hasAuth())) {
+      return { ok: false, error: 'Nicht angemeldet. Unter Einstellungen „Mit Cursor anmelden“ wählen.' }
+    }
+    const project = this.repo.getProject(projectId)
+    if (!project) return { ok: false, error: `Projekt ${projectId} existiert nicht.` }
+
+    try {
+      const session = await this.bind(projectId)
+      if (session.running) return { ok: false, error: 'Der Agent arbeitet noch. Warte oder brich den Lauf ab.' }
+      if (session.history.length === 0) {
+        return { ok: false, error: 'Noch kein Verlauf zum Zusammenfassen vorhanden.' }
+      }
+      session.running = true
+      this.emit(projectId, { type: 'summary', phase: 'started' })
+
+      const run = await session.agent.summarize()
+      session.run = run
+      console.log(`[apropos-agent] summarize started project=${projectId} agent=${session.agent.agentId} run=${run.id}`)
+
+      let sawSummaryDone = false
+      const streaming = run.supports('stream')
+        ? (async () => {
+            for await (const msg of run.stream()) {
+              for (const ev of mapSdkMessage(msg)) {
+                if (ev.type === 'summary') {
+                  if (ev.phase !== 'started') sawSummaryDone = true
+                  this.emit(projectId, ev)
+                }
+              }
+            }
+          })()
+        : Promise.resolve()
+
+      const result = await run.wait()
+      await streaming.catch(() => {})
+      if (!sawSummaryDone) {
+        this.emit(projectId, {
+          type: 'summary',
+          phase: result.status === 'finished' ? 'completed' : 'error',
+        })
+      }
+      const runError =
+        result.status === 'error'
+          ? `Zusammenfassung fehlgeschlagen: ${result.result || 'Unbekannter Fehler'}`
+          : undefined
+      this.emit(projectId, { type: 'run_end', status: result.status, error: runError })
+      return { ok: result.status === 'finished', error: runError, agentId: session.agent.agentId }
+    } catch (err) {
+      const msg = errText(err)
+      this.emit(projectId, { type: 'summary', phase: 'error' })
+      this.emit(projectId, { type: 'run_end', status: 'error', error: msg })
+      return { ok: false, error: msg, retryable: isRetryableError(err) }
     } finally {
       const session = this.bound.get(projectId)
       if (session) {
@@ -659,7 +804,7 @@ export class CursorAgentHost {
       cwd,
       store,
       customTools,
-      settingSources: [],
+      settingSources: ['project' as const],
       autoReview: true,
     }
     const base = { ...this.authOpts(), model, local, mode: 'agent' as const }

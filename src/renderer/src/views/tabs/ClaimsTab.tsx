@@ -34,18 +34,26 @@ export default function ClaimsTab({
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex border border-hairline bg-bg p-0.5">
+        <div className="inline-flex rounded-[9px] bg-[#e9eaee] p-[3px] gap-0.5">
           <button
             type="button"
             onClick={() => setView('matrix')}
-            className={`px-3 py-1 text-xs ${view === 'matrix' ? 'bg-fg text-bg' : 'text-muted hover:bg-fg hover:text-bg'}`}
+            className={`cursor-pointer rounded-[6px] px-3 py-1 text-xs transition-all ${
+              view === 'matrix'
+                ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'font-medium text-secondary hover:text-fg'
+            }`}
           >
             Synthese-Matrix ({matrix.blocks.length})
           </button>
           <button
             type="button"
             onClick={() => setView('claims')}
-            className={`px-3 py-1 text-xs ${view === 'claims' ? 'bg-fg text-bg' : 'text-muted hover:bg-fg hover:text-bg'}`}
+            className={`cursor-pointer rounded-[6px] px-3 py-1 text-xs transition-all ${
+              view === 'claims'
+                ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'font-medium text-secondary hover:text-fg'
+            }`}
           >
             Einzelaussagen ({state.claims.length})
           </button>
@@ -86,7 +94,7 @@ export default function ClaimsTab({
                 </div>
 
                 {block.controversies.length > 0 && (
-                  <div className="mt-3 border border-warn bg-warn-bg p-3 text-xs">
+                  <div className="mt-3 rounded-[10px] border border-warn-border bg-warn-bg p-3 text-xs">
                     <div className="font-semibold text-warn">Widerspruch / Kontroverse in der Beleglage (wichtig für Diskussion!)</div>
                     <ul className="mt-1.5 space-y-1 text-fg">
                       {block.controversies.map((c) => (
@@ -183,7 +191,7 @@ export default function ClaimsTab({
                             onClick={() => onOpenSource(link.source_id, range)}
                             disabled={!src}
                             title={src ? 'Akte auf dem Human Desk öffnen' : 'Quelle nicht in diesem Projekt'}
-                            className="group w-full border border-hairline p-2.5 text-left hover:border-line disabled:cursor-not-allowed"
+                            className="group w-full cursor-pointer rounded-[10px] border border-hairline bg-bg p-2.5 text-left transition-colors hover:border-accent-border hover:bg-accent-soft/30 disabled:cursor-not-allowed"
                           >
                             <div className="flex flex-wrap items-center gap-1.5 text-xs">
                               <Badge tone="slate">

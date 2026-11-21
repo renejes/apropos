@@ -76,7 +76,7 @@ export default function SourcesTab({
     <div className="flex h-full gap-4">
       {/* Liste */}
       <div className={`${selected ? 'w-1/2' : 'w-full'} min-w-0 transition-all`}>
-        <div className="mb-3 flex items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <div className="relative flex-1">
             <Icon name="search" className="icon-sm absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
             <input
@@ -86,29 +86,36 @@ export default function SourcesTab({
               className="field w-full py-1.5 pl-8 pr-3 text-sm"
             />
           </div>
-          {(
-            [
-              ['all', 'Alle'],
-              ['pending', 'Zu reviewen'],
-              ['problems', 'Probleme'],
-              ['unassigned', 'Ohne Teilfrage'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              onClick={() => setFilter(value)}
-              className={`px-3 py-1.5 text-sm ${filter === value ? 'bg-fg text-bg' : 'border border-hairline text-muted hover:bg-fg hover:text-bg'}`}
-            >
-              {label}
-            </button>
-          ))}
+          <div className="inline-flex rounded-[9px] bg-[#e9eaee] p-[3px] gap-0.5">
+            {(
+              [
+                ['all', 'Alle'],
+                ['pending', 'Zu reviewen'],
+                ['problems', 'Probleme'],
+                ['unassigned', 'Ohne Teilfrage'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setFilter(value)}
+                className={`cursor-pointer rounded-[6px] px-2.5 py-1 text-xs transition-all ${
+                  filter === value
+                    ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                    : 'font-medium text-secondary hover:text-fg'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="space-y-2">
           {sources.map((s) => (
             <Card
               key={s.id}
-              className={`cursor-pointer p-3 ${selectedId === s.id ? '!border-line' : ''}`}
+              className={`cursor-pointer p-3 transition-colors ${selectedId === s.id ? '!border-accent bg-accent-soft/30' : 'hover:border-accent-border'}`}
             >
               <button className="w-full text-left" onClick={() => setSelectedId(s.id === selectedId ? null : s.id)}>
                 <div className="flex items-center justify-between gap-2">
@@ -287,7 +294,7 @@ function SourceDetail({
 
         <Field label="Wörtlicher Beleg">
           <blockquote
-            className={` border-l-4 p-3 text-[13px] italic ${ s.quote_verified === 1 ? 'border-ok bg-ok-bg' : s.quote_verified === 0 ? 'border-bad bg-bad-bg' : 'border-line bg-wash' }`}
+            className={`rounded-r-[8px] border-l-4 p-3 text-[13px] italic ${ s.quote_verified === 1 ? 'border-ok bg-ok-bg' : s.quote_verified === 0 ? 'border-bad bg-bad-bg' : 'border-accent bg-accent-soft/60' }`}
           >
             „{s.verbatim_quote}“
             {s.quote_locator && <div className="mt-1 text-[11px] not-italic text-muted">Fundstelle: {s.quote_locator}</div>}

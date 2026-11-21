@@ -42,7 +42,7 @@ import {
 } from './core/data-root'
 import { describeContactEmail, setStoredContactEmail } from './core/contact-email'
 import type { ContactEmailInfo, DataRootInfo, ResearchBriefFields, ServerInfo } from '../shared/types'
-import type { AgentSendInput, AgentSettings } from '../shared/agent'
+import type { AgentSendInput, AgentSettings, AgentSkillKind } from '../shared/agent'
 import type { CursorAgentHost } from './core/agent/host'
 
 /**
@@ -764,7 +764,11 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('agent:send', (_e, projectId: string, input: AgentSendInput) =>
     agent.send(projectId, { ...input, attached: input.attached ?? [], mentions: input.mentions ?? [] })
   )
+  ipcMain.handle('agent:summarize', (_e, projectId: string) => agent.summarize(projectId))
   ipcMain.handle('agent:cancel', (_e, projectId: string) => agent.cancel(projectId))
+  ipcMain.handle('agent:listSkills', () => agent.listSkills())
+  ipcMain.handle('agent:saveSkill', (_e, kind: AgentSkillKind, content: string) => agent.saveSkill(kind, content))
+  ipcMain.handle('agent:resetSkill', (_e, kind: AgentSkillKind) => agent.resetSkill(kind))
   ipcMain.handle('agent:history', (_e, projectId: string) => agent.history(projectId))
   ipcMain.handle('agent:runState', (_e, projectId: string) => agent.runState(projectId))
   ipcMain.handle('agent:sessions', (_e, projectId: string) => agent.sessions(projectId))

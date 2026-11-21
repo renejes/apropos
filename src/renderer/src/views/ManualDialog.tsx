@@ -25,29 +25,31 @@ export default function ManualDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-fg/30 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex h-[min(90vh,52rem)] w-full max-w-5xl border border-line bg-bg"
+        className="flex h-[min(90vh,52rem)] w-full max-w-5xl overflow-hidden rounded-[16px] border border-hairline bg-bg shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <nav className="flex w-52 shrink-0 flex-col border-r border-hairline">
-          <div className="border-b border-hairline px-4 py-3">
-            <div id={titleId} className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted">
+        <nav className="flex w-52 shrink-0 flex-col border-r border-line bg-sidebar">
+          <div className="border-b border-line px-4 py-3">
+            <div id={titleId} className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">
               Manual
             </div>
-            <p className="mt-0.5 text-sm">{APP_NAME}</p>
+            <p className="mt-0.5 text-sm font-semibold text-fg">{APP_NAME}</p>
           </div>
-          <ul className="min-h-0 flex-1 overflow-y-auto py-2">
+          <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
             {MANUAL_SECTIONS.map((section) => (
               <li key={section.id}>
                 <button
                   type="button"
                   onClick={() => scrollTo(section.id)}
-                  className={`w-full px-4 py-1.5 text-left text-sm ${
-                    active === section.id ? 'bg-fg text-bg' : 'text-muted hover:bg-fg hover:text-bg'
+                  className={`w-full cursor-pointer rounded-[8px] px-3 py-1.5 text-left text-[13px] transition-colors ${
+                    active === section.id
+                      ? 'bg-accent-soft font-semibold text-accent'
+                      : 'font-medium text-secondary hover:bg-bg hover:text-fg'
                   }`}
                 >
                   {section.title}

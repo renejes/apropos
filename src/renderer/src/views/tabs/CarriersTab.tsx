@@ -89,18 +89,26 @@ export default function CarriersTab({ state, onReload }: { state: ProjectState; 
       {notice && <p className="text-sm text-bad">{notice}</p>}
 
       <section>
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="mb-3 inline-flex items-center gap-0.5 rounded-[9px] bg-[#e9eaee] p-[3px]">
           <button
             type="button"
             onClick={() => setFilter('open')}
-            className={`border px-2.5 py-1 text-xs ${filter === 'open' ? 'border-line bg-fg text-bg' : 'border-hairline text-muted hover:text-fg'}`}
+            className={`cursor-pointer rounded-[6px] px-3 py-1 text-xs transition-all ${
+              filter === 'open'
+                ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'font-medium text-secondary hover:text-fg'
+            }`}
           >
             Offen
           </button>
           <button
             type="button"
             onClick={() => setFilter('all')}
-            className={`border px-2.5 py-1 text-xs ${filter === 'all' ? 'border-line bg-fg text-bg' : 'border-hairline text-muted hover:text-fg'}`}
+            className={`cursor-pointer rounded-[6px] px-3 py-1 text-xs transition-all ${
+              filter === 'all'
+                ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'font-medium text-secondary hover:text-fg'
+            }`}
           >
             Alle
           </button>

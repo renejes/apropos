@@ -44,6 +44,8 @@ import type {
   AgentSendResult,
   AgentSessionResult,
   AgentSettings,
+  AgentSkillInfo,
+  AgentSkillKind,
 } from '../shared/agent'
 
 /** Typisierte, schmale API-Fläche für den Renderer. */
@@ -272,7 +274,14 @@ const api = {
   agentSetSettings: (settings: AgentSettings): Promise<AgentSettings> => ipcRenderer.invoke('agent:setSettings', settings),
   agentSend: (projectId: string, input: AgentSendInput): Promise<AgentSendResult> =>
     ipcRenderer.invoke('agent:send', projectId, input),
+  agentSummarize: (projectId: string): Promise<AgentSendResult> =>
+    ipcRenderer.invoke('agent:summarize', projectId),
   agentCancel: (projectId: string): Promise<boolean> => ipcRenderer.invoke('agent:cancel', projectId),
+  agentListSkills: (): Promise<AgentSkillInfo[]> => ipcRenderer.invoke('agent:listSkills'),
+  agentSaveSkill: (kind: AgentSkillKind, content: string): Promise<AgentSkillInfo> =>
+    ipcRenderer.invoke('agent:saveSkill', kind, content),
+  agentResetSkill: (kind: AgentSkillKind): Promise<AgentSkillInfo> =>
+    ipcRenderer.invoke('agent:resetSkill', kind),
   agentAttach: (projectId: string): Promise<string[]> => ipcRenderer.invoke('agent:attach', projectId),
   agentHistory: (projectId: string): Promise<AgentChatEvent[]> => ipcRenderer.invoke('agent:history', projectId),
   agentRunState: (projectId: string): Promise<AgentRunState> => ipcRenderer.invoke('agent:runState', projectId),

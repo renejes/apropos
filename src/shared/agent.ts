@@ -46,6 +46,17 @@ export interface AgentSettings {
   yolo: boolean
 }
 
+export type AgentSkillKind = 'research' | 'notebook'
+
+export interface AgentSkillInfo {
+  id: AgentSkillKind
+  title: string
+  description: string
+  content: string
+  defaultContent: string
+  customized: boolean
+}
+
 export type AgentMode = 'agent' | 'plan'
 
 export type AgentMentionKind = 'source' | 'inbox' | 'question'
@@ -64,14 +75,18 @@ export interface AgentMentionable extends AgentMention {
 export type AgentChatEvent =
   | { type: 'user'; text: string }
   | { type: 'assistant'; text: string }
+  /** Live-Text-Chunk aus SDK `onDelta` — wird nicht ins Transkript persistiert. */
+  | { type: 'assistant_delta'; text: string }
   | { type: 'thinking'; text: string }
+  /** Live-Thinking-Chunk aus SDK `onDelta` — wird nicht ins Transkript persistiert. */
+  | { type: 'thinking_delta'; text: string }
   | { type: 'tool'; callId: string; name: string; status: 'running' | 'completed' | 'error' }
   | { type: 'status'; text: string }
   | { type: 'request'; text: string }
   | { type: 'usage'; inputTokens?: number; outputTokens?: number; totalTokens?: number }
   | { type: 'run_end'; status: 'finished' | 'error' | 'cancelled'; error?: string }
-  /** Laufendes oder abgeschlossenes Kontext-Zusammenfassen (SDK onDelta). */
-  | { type: 'summary'; phase: 'started' | 'completed' }
+  /** Laufendes oder abgeschlossenes Kontext-Zusammenfassen (SDK summary / summarize()). */
+  | { type: 'summary'; phase: 'started' | 'completed' | 'error'; fallback?: boolean }
   /** Korpus-Follow nach fetch/read/ingest — nicht im Chat-Verlauf speichern. */
   | { type: 'follow_doc'; documentId: string; start: number; end: number; capture: boolean }
 
@@ -95,6 +110,7 @@ export interface AgentSendResult {
   ok: boolean
   error?: string
   agentId?: string
+  retryable?: boolean
 }
 
 export interface AgentSessionMeta {

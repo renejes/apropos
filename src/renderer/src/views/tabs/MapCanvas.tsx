@@ -89,26 +89,28 @@ export default function MapCanvas({
                 : diff === 'both'
                   ? 'outline outline-1 outline-ok'
                   : 'border border-hairline'
-          const kindStyle = inverted
-            ? 'bg-fg text-bg'
-            : n.kind === 'claim'
-              ? 'border-l-4 border-l-line bg-bg'
-              : 'bg-bg'
+          const kindStyle = selected
+            ? 'bg-accent text-white shadow-[0_4px_12px_rgba(2,132,199,0.22)]'
+            : n.kind === 'sub_question'
+              ? 'bg-[#18181b] text-white'
+              : n.kind === 'claim'
+                ? 'border-l-4 border-l-accent bg-bg shadow-[0_2px_8px_rgba(24,24,27,0.05)]'
+                : 'bg-bg shadow-[0_2px_8px_rgba(24,24,27,0.05)]'
           return (
             <div
               key={n.id}
-              className={`absolute flex items-stretch overflow-hidden ${ring} ${kindStyle}`}
+              className={`absolute flex items-stretch overflow-hidden rounded-[10px] ${ring} ${kindStyle}`}
               style={{ left: n.pos_x, top: n.pos_y, width: NODE_W, height: NODE_H }}
             >
               <button
                 type="button"
                 onClick={() => onSelect(n.kind, n.entity_id)}
-                className="min-w-0 flex-1 px-2 py-1.5 text-left"
+                className="min-w-0 flex-1 cursor-pointer px-2.5 py-1.5 text-left"
               >
-                <span className={`block font-mono text-[10px] uppercase tracking-wide ${inverted ? 'text-bg/70' : 'text-muted'}`}>
+                <span className={`block font-mono text-[10px] uppercase tracking-wide ${inverted ? 'text-white/75' : 'text-muted'}`}>
                   {n.kind === 'source' ? 'Quelle' : n.kind === 'claim' ? 'Aussage' : 'Teilfrage'}
                 </span>
-                <span className={`block truncate text-xs leading-snug ${inverted ? 'text-bg' : 'text-fg'}`}>
+                <span className={`block truncate text-xs font-medium leading-snug ${inverted ? 'text-white' : 'text-fg'}`}>
                   {n.label}
                 </span>
               </button>
@@ -119,9 +121,9 @@ export default function MapCanvas({
                   onClick={() => {
                     if (n.kind === 'source' || n.kind === 'claim') onToggleMark(n.kind, n.entity_id)
                   }}
-                  className={`shrink-0 px-1.5 ${isMarked ? 'text-warn' : inverted ? 'text-bg/40 hover:text-warn' : 'text-muted hover:text-warn'}`}
+                  className={`shrink-0 cursor-pointer px-1.5 ${isMarked ? 'text-warn' : inverted ? 'text-white/50 hover:text-warn' : 'text-muted hover:text-warn'}`}
                 >
-                  <Icon name={isMarked ? 'star' : 'star'} className={`!text-[18px] ${isMarked ? '' : 'opacity-40'}`} />
+                  <Icon name={isMarked ? 'star' : 'star'} className={`!text-[16px] ${isMarked ? '' : 'opacity-40'}`} />
                 </button>
               )}
             </div>

@@ -70,19 +70,20 @@ export default function ProjectView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="shrink-0 border-b border-hairline px-6 pt-5 pb-3">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      <header className="shrink-0 border-b border-line bg-sidebar/90 px-6 pt-4 pb-3 backdrop-blur-sm">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-lg">{state.project.title}</h1>
+              <h1 className="truncate text-[17px] font-bold tracking-[-0.015em] text-fg">{state.project.title}</h1>
               <Badge tone="slate">{state.project.mode === 'academic' ? 'akademisch' : 'business'}</Badge>
               {state.project.policy_preset && <Badge tone="slate">{state.project.policy_preset}</Badge>}
             </div>
-            {state.project.research_question && <p className="mt-1 truncate text-sm text-muted">{state.project.research_question}</p>}
+            {state.project.research_question && <p className="mt-0.5 truncate text-[13px] text-secondary">{state.project.research_question}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button
+              icon="upload_file"
               onClick={async () => {
                 try {
                   const res = await window.api.uploadCorpus(projectId)
@@ -118,6 +119,7 @@ export default function ProjectView({
               Notebook aus diesem Projekt
             </Button>
             <Button
+              icon="content_copy"
               onClick={async () => {
                 await window.api.copyMarkdown(projectId, null)
                 setExportMsg('Export in Zwischenablage kopiert')
@@ -127,19 +129,23 @@ export default function ProjectView({
             >
               Kopieren
             </Button>
-            <Button variant="primary" onClick={() => setExportOpen(true)} title="Provenienz, Easy Writing oder BibTeX">
+            <Button variant="primary" icon="download" onClick={() => setExportOpen(true)} title="Provenienz, Penwright oder BibTeX">
               Export
             </Button>
           </div>
         </div>
-        {exportMsg && <div className="mt-2 text-xs text-ok">{exportMsg}</div>}
+        {exportMsg && (
+          <div className="mt-2 inline-flex items-center rounded-[8px] border border-ok-border bg-ok-bg px-2.5 py-1 text-xs font-medium text-ok">
+            {exportMsg}
+          </div>
+        )}
         {(deskCounts.humanOpen > 0 || deskCounts.agentOpen > 0) && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
             {deskCounts.humanOpen > 0 && (
               <button
                 type="button"
                 onClick={() => setPane('desk')}
-                className="border border-hairline px-2 py-0.5 text-fg hover:bg-fg hover:text-bg"
+                className="cursor-pointer rounded-full border border-accent-border bg-accent-soft px-2.5 py-0.5 font-medium text-accent transition-colors hover:bg-accent hover:text-white"
               >
                 Human Desk · {deskCounts.humanOpen} offen
               </button>
@@ -148,7 +154,7 @@ export default function ProjectView({
               <button
                 type="button"
                 onClick={() => setPane('agent')}
-                className="border border-hairline px-2 py-0.5 text-muted hover:bg-fg hover:text-bg"
+                className="cursor-pointer rounded-full border border-line bg-bg px-2.5 py-0.5 font-medium text-secondary transition-colors hover:border-accent-border hover:text-accent"
               >
                 Agent-Desk · {deskCounts.agentOpen} in Arbeit
               </button>
@@ -170,7 +176,7 @@ export default function ProjectView({
       )}
 
       <div className="flex min-h-0 flex-1">
-        <div className="flex w-[42%] min-w-[300px] max-w-[560px] shrink-0 flex-col border-r border-line">
+        <div className="flex w-[42%] min-w-[300px] max-w-[560px] shrink-0 flex-col border-r border-line bg-bg">
           <AgentChat
             projectId={projectId}
             onRunEnd={() => void reload()}
@@ -188,13 +194,13 @@ export default function ProjectView({
           />
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <nav className="flex shrink-0 overflow-x-auto border-b border-hairline px-4">
+        <div className="flex min-w-0 flex-1 flex-col bg-desk">
+          <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-bg px-4">
             <button
               type="button"
               onClick={() => setPane('plan')}
-              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-                pane === 'plan' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+                pane === 'plan' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
               Plan
@@ -203,8 +209,8 @@ export default function ProjectView({
             <button
               type="button"
               onClick={() => setPane('agent')}
-              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-                pane === 'agent' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+                pane === 'agent' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
               Agent-Desk
@@ -213,8 +219,8 @@ export default function ProjectView({
             <button
               type="button"
               onClick={() => setPane('desk')}
-              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-                pane === 'desk' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+                pane === 'desk' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
               Human Desk
@@ -223,8 +229,8 @@ export default function ProjectView({
             <button
               type="button"
               onClick={() => setPane('claims')}
-              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-                pane === 'claims' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+                pane === 'claims' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
               Synthese
@@ -233,8 +239,8 @@ export default function ProjectView({
             <button
               type="button"
               onClick={() => setPane('map')}
-              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-                pane === 'map' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+                pane === 'map' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
               Karte
@@ -243,8 +249,8 @@ export default function ProjectView({
             <button
               type="button"
               onClick={() => setPane('carriers')}
-              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-                pane === 'carriers' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+                pane === 'carriers' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
               Träger
@@ -253,8 +259,8 @@ export default function ProjectView({
             <button
               type="button"
               onClick={() => setPane('report')}
-              className={`inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-                pane === 'report' ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+                pane === 'report' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
               Bericht
@@ -265,7 +271,7 @@ export default function ProjectView({
             className={`min-h-0 flex-1 ${
               pane === 'report' || pane === 'claims' || pane === 'map' || pane === 'carriers'
                 ? 'overflow-y-auto p-6'
-                : 'overflow-hidden'
+                : 'overflow-hidden bg-bg'
             }`}
           >
             {pane === 'plan' && (

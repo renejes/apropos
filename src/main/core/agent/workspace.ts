@@ -1,8 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { defaultAgentRoot } from '../paths'
-import { FOCUSED_RESEARCH_SKILL } from './focused-research-skill'
-import { NOTEBOOK_SKILL } from './notebook-skill'
+import { loadSkillContent } from './skills'
 
 const workspaces = new Map<string, string>()
 
@@ -38,10 +37,21 @@ export function projectWorkspace(projectId: string, root = defaultAgentRoot()): 
   const dir = join(root, projectId)
   mkdirSync(join(dir, 'inbox'), { recursive: true })
   seedNotebookDirs(dir)
-  seedSkill(dir, 'focused-research', FOCUSED_RESEARCH_SKILL)
-  seedSkill(dir, 'notebook-sources', NOTEBOOK_SKILL)
+  seedSkill(dir, 'focused-research', loadSkillContent('research'))
+  seedSkill(dir, 'notebook-sources', loadSkillContent('notebook'))
   workspaces.set(projectId, dir)
   return dir
+}
+
+/** Schreibt aktualisierte Skills in alle bereits bekannten Projekt-Workspaces. */
+export function syncSkillsToRegisteredWorkspaces(): void {
+  const research = loadSkillContent('research')
+  const notebook = loadSkillContent('notebook')
+  for (const dir of workspaces.values()) {
+    if (!existsSync(dir)) continue
+    seedSkill(dir, 'focused-research', research)
+    seedSkill(dir, 'notebook-sources', notebook)
+  }
 }
 
 export function registeredWorkspace(projectId: string): string | null {

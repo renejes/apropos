@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type {
   AgentChatEvent,
   AgentMention,
@@ -11,6 +11,7 @@ import type {
 } from '../../../shared/agent'
 import { activitySummaryLine, formatUsageLine, groupChatActivity, reduceChatEvents, shortToolName, type DisplayChatItem } from '../../../shared/agentStream'
 import { Badge, Button, Icon } from '../components/ui'
+import ChatMarkdown from '../components/ChatMarkdown'
 import { ModelPicker, useCursorAccount } from '../components/CursorSettings'
 
 const NOTEBOOK_STARTERS = [
@@ -52,49 +53,6 @@ function mentionQueryOf(draft: string): string | null {
   return m ? (m[1] ?? '') : null
 }
 
-function renderInline(line: string): ReactNode[] {
-  const parts: React.ReactNode[] = []
-  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g
-  let last = 0
-  let i = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(line))) {
-    if (m.index > last) parts.push(line.slice(last, m.index))
-    const token = m[0]
-    if (token.startsWith('**')) {
-      parts.push(
-        <strong key={i} className="font-semibold">
-          {token.slice(2, -2)}
-        </strong>
-      )
-    } else {
-      parts.push(
-        <code key={i} className="border border-hairline px-1 font-mono text-[0.85em]">
-          {token.slice(1, -1)}
-        </code>
-      )
-    }
-    i += 1
-    last = m.index + token.length
-  }
-  if (last < line.length) parts.push(line.slice(last))
-  return parts
-}
-
-function ChatMarkdown({ text }: { text: string }) {
-  const lines = text.split('\n')
-  return (
-    <>
-      {lines.map((line, li) => (
-        <span key={li}>
-          {li > 0 && <br />}
-          {renderInline(line)}
-        </span>
-      ))}
-    </>
-  )
-}
-
 const EMPTY_SESSIONS: AgentSessionsSnapshot = { activeId: null, open: [], all: [] }
 
 export default function AgentChat({
@@ -128,11 +86,18 @@ export default function AgentChat({
   const [mentionIndex, setMentionIndex] = useState(0)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [quietSec, setQuietSec] = useState(0)
+  const [autoFollow, setAutoFollow] = useState(true)
+  const [pendingFollow, setPendingFollow] = useState<{ documentId: string; start: number; end: number; capture: boolean } | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const menuRoot = useRef<HTMLDivElement>(null)
   const historyRoot = useRef<HTMLDivElement>(null)
   const activeIdRef = useRef<string | null>(null)
+  const autoFollowRef = useRef(true)
   const lastActivityAt = useRef(Date.now())
+
+  useEffect(() => {
+    autoFollowRef.current = autoFollow
+  }, [autoFollow])
 
   const bumpActivity = () => {
     lastActivityAt.current = Date.now()
@@ -167,6 +132,7 @@ export default function AgentChat({
       setDraft('')
       setPendingFiles([])
       setPendingMentions([])
+      setPendingFollow(null)
       setUsageLine('')
       setSendError(null)
     })()
@@ -185,8 +151,13 @@ export default function AgentChat({
         return
       }
       if (payload.event.type === 'follow_doc') {
-        onFollowDoc?.(payload.event)
         onCorpusChange?.()
+        if (autoFollowRef.current) {
+          onFollowDoc?.(payload.event)
+          setPendingFollow(null)
+        } else {
+          setPendingFollow(payload.event)
+        }
         return
       }
       setEvents((cur) => [...cur, payload.event])
@@ -298,6 +269,16 @@ export default function AgentChat({
     [auth?.expired, auth?.signedIn, mode, pendingFiles, pendingMentions, projectId, running, settings?.yolo]
   )
 
+  const summarize = useCallback(async () => {
+    if (running || items.length === 0) return
+    setSendError(null)
+    setRunning(true)
+    bumpActivity()
+    const result = await window.api.agentSummarize(projectId)
+    if (!result.ok && result.error) setSendError(result.error)
+    if (!result.ok) setRunning(false)
+  }, [items.length, projectId, running])
+
   const attach = async () => {
     const names = await window.api.agentAttach(projectId)
     if (!names.length) return
@@ -346,8 +327,8 @@ export default function AgentChat({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
-        <span className="font-mono text-[11px] uppercase tracking-[0.08em]">Agent</span>
+      <div className="flex items-center gap-1.5 border-b border-line bg-sidebar/70 px-3 py-2">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Agent</span>
         {signedIn && !expired ? (
           <Badge tone="emerald">Cursor</Badge>
         ) : (
@@ -357,6 +338,33 @@ export default function AgentChat({
         <span className="ml-auto" />
         {signedIn && !expired && (
           <>
+            {onFollowDoc && (
+              <button
+                type="button"
+                onClick={() => setAutoFollow((v) => !v)}
+                title={
+                  autoFollow
+                    ? 'Mitlesen AN — öffnet Dokumente automatisch rechts, wenn der Agent liest'
+                    : 'Mitlesen AUS — Tab bleibt stabil; gelesene Dokumente erscheinen als Hinweis'
+                }
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  autoFollow
+                    ? 'border-accent-border bg-accent-soft text-accent'
+                    : 'border-transparent text-muted hover:border-line hover:bg-bg hover:text-fg'
+                }`}
+              >
+                <Icon name={autoFollow ? 'visibility' : 'visibility_off'} className="!text-[13px]" />
+                Mitlesen
+              </button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              icon="compress"
+              title="Kontext komprimieren (agent.summarize — schafft Platz bei langen Recherchen)"
+              disabled={running || items.length === 0}
+              onClick={() => void summarize()}
+            />
             <div className="relative" ref={historyRoot}>
               <Button
                 type="button"
@@ -370,7 +378,7 @@ export default function AgentChat({
                 }}
               />
               {historyOpen && (
-                <div className="absolute top-full right-0 z-20 mt-1 max-h-72 w-64 overflow-y-auto border border-line bg-bg py-1">
+                <div className="absolute top-full right-0 z-20 mt-1.5 max-h-72 w-64 overflow-y-auto rounded-[12px] border border-hairline bg-bg p-1.5 shadow-xl">
                   {sessions.all.length === 0 ? (
                     <p className="px-3 py-2 text-xs text-muted">Noch keine Chats.</p>
                   ) : (
@@ -463,7 +471,33 @@ export default function AgentChat({
 
           {sendError && <div className="px-3 pb-1 text-xs text-bad">{sendError}</div>}
 
-          <div className="border-t border-hairline p-3">
+          {pendingFollow && onFollowDoc && (
+            <div className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-[9px] border border-accent-border bg-accent-soft px-3 py-1.5 text-xs text-accent">
+              <span className="truncate font-medium">Agent hat ein Dokument gelesen</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  className="cursor-pointer font-semibold underline underline-offset-2 hover:text-accent-hover"
+                  onClick={() => {
+                    onFollowDoc(pendingFollow)
+                    setPendingFollow(null)
+                  }}
+                >
+                  Jetzt öffnen
+                </button>
+                <button
+                  type="button"
+                  className="cursor-pointer opacity-70 hover:opacity-100"
+                  aria-label="Hinweis ausblenden"
+                  onClick={() => setPendingFollow(null)}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="border-t border-line p-3">
             {(pendingFiles.length > 0 || pendingMentions.length > 0) && (
               <ul className="mb-2 flex flex-wrap gap-1">
                 {pendingFiles.map((f) => (
@@ -483,7 +517,7 @@ export default function AgentChat({
               </ul>
             )}
             {mentionQuery !== null && (
-              <ul className="mb-2 max-h-40 overflow-y-auto border border-line bg-bg py-1" role="listbox">
+              <ul className="mb-2 max-h-40 overflow-y-auto rounded-[10px] border border-hairline bg-bg p-1 shadow-lg" role="listbox">
                 {mentionHits.length === 0 ? (
                   <li className="px-3 py-1.5 text-xs text-muted">Keine Treffer.</li>
                 ) : (
@@ -491,7 +525,9 @@ export default function AgentChat({
                     <li key={`${hit.kind}:${hit.id}`}>
                       <button
                         type="button"
-                        className={`flex w-full flex-col px-3 py-1.5 text-left text-xs ${i === mentionIndex ? 'bg-fg text-bg' : 'hover:bg-fg hover:text-bg'}`}
+                        className={`flex w-full cursor-pointer flex-col rounded-[7px] px-3 py-1.5 text-left text-xs transition-colors ${
+                          i === mentionIndex ? 'bg-accent-soft font-semibold text-accent' : 'hover:bg-wash'
+                        }`}
                         onClick={() => pickMention(hit)}
                       >
                         <span>@{hit.label}</span>
@@ -531,7 +567,7 @@ export default function AgentChat({
                   {modeLabel} ▾
                 </Button>
                 {menuOpen && settings && (
-                  <div className="absolute bottom-full left-0 z-20 mb-1 w-72 border border-line bg-bg p-3">
+                  <div className="absolute bottom-full left-0 z-20 mb-1.5 w-72 rounded-[12px] border border-hairline bg-bg p-3.5 shadow-xl">
                     <label className="mb-3 block text-xs text-muted">
                       Modus
                       <select
@@ -566,6 +602,11 @@ export default function AgentChat({
                 )}
               </div>
               <Button type="button" variant="ghost" icon="attach_file" title="PDF oder Text als Quelle in den Korpus" onClick={() => void attach()} />
+              {usageLine && (
+                <span className="truncate font-mono text-[11px] text-muted" title="Token-Verbrauch des letzten Turns">
+                  {usageLine}
+                </span>
+              )}
               <span className="flex-1" />
               {running ? (
                 <Button type="button" variant="danger" icon="stop" onClick={() => void window.api.agentCancel(projectId)}>
@@ -580,15 +621,19 @@ export default function AgentChat({
           </div>
 
           {sessions.open.length > 0 && (
-            <nav className="flex shrink-0 gap-px overflow-x-auto border-t border-hairline px-2 py-1" aria-label="Offene Chats">
+            <nav className="flex shrink-0 gap-1 overflow-x-auto border-t border-line bg-sidebar px-2 py-1.5" aria-label="Offene Chats">
               {sessions.open.map((s) => (
                 <div
                   key={s.id}
-                  className={`flex max-w-[10rem] items-center ${s.id === sessions.activeId ? 'bg-fg text-bg' : 'hover:bg-fg hover:text-bg'}`}
+                  className={`flex max-w-[10rem] items-center rounded-[7px] border transition-colors ${
+                    s.id === sessions.activeId
+                      ? 'border-accent-border bg-accent-soft font-semibold text-accent'
+                      : 'border-transparent text-secondary hover:border-line hover:bg-bg hover:text-fg'
+                  }`}
                 >
                   <button
                     type="button"
-                    className="truncate px-2 py-1 text-xs"
+                    className="cursor-pointer truncate px-2 py-1 text-xs"
                     title={sessionTitle(s.title)}
                     disabled={running}
                     onClick={() => void window.api.agentSwitchSession(projectId, s.id).then(applySession)}
@@ -598,7 +643,7 @@ export default function AgentChat({
                   {sessions.open.length > 1 && (
                     <button
                       type="button"
-                      className="px-1 opacity-60 hover:opacity-100"
+                      className="cursor-pointer px-1 opacity-60 hover:opacity-100"
                       title="Tab schließen"
                       disabled={running && s.id === sessions.activeId}
                       onClick={() => void window.api.agentCloseTab(projectId, s.id).then(applySession)}
@@ -618,10 +663,10 @@ export default function AgentChat({
 
 function Chip({ label, icon, onRemove }: { label: string; icon: string; onRemove: () => void }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1 border border-hairline py-0.5 pr-1 pl-2 text-xs">
-      <Icon name={icon} className="!text-[14px]" />
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent-border bg-accent-soft py-0.5 pr-1.5 pl-2.5 text-xs font-medium text-accent">
+      <Icon name={icon} className="!text-[13px]" />
       <span className="truncate">{label}</span>
-      <button type="button" className="px-1 text-muted hover:text-fg" aria-label="Entfernen" onClick={onRemove}>
+      <button type="button" className="cursor-pointer px-0.5 opacity-70 hover:opacity-100" aria-label="Entfernen" onClick={onRemove}>
         ×
       </button>
     </span>
@@ -642,11 +687,11 @@ function HistoryRow({
   onDelete: () => void
 }) {
   return (
-    <div className={`flex items-center gap-1 px-1 ${active ? 'bg-fg text-bg' : ''}`}>
-      <button type="button" className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-xs" disabled={disabled} onClick={onPick}>
+    <div className={`flex items-center gap-1 rounded-[7px] px-1 transition-colors ${active ? 'bg-accent-soft font-semibold text-accent' : 'hover:bg-wash'}`}>
+      <button type="button" className="min-w-0 flex-1 cursor-pointer truncate px-2 py-1.5 text-left text-xs" disabled={disabled} onClick={onPick}>
         {sessionTitle(session.title)}
       </button>
-      <button type="button" className="px-2 text-muted hover:text-bad" title="Chat löschen" disabled={disabled} onClick={onDelete}>
+      <button type="button" className="cursor-pointer px-2 text-muted hover:text-bad" title="Chat löschen" disabled={disabled} onClick={onDelete}>
         ×
       </button>
     </div>
@@ -667,15 +712,20 @@ function ChatBubble({
   switch (item.kind) {
     case 'user':
       return (
-        <div className="ml-8 border border-hairline bg-wash px-3 py-2 text-sm">
+        <div className="ml-8 rounded-[12px] border border-accent-border bg-accent-soft px-3.5 py-2.5 text-sm text-fg">
           <ChatMarkdown text={item.text} />
         </div>
       )
     case 'assistant':
       return item.text ? (
-        <div className="mr-6 border border-line px-3 py-2 text-sm">
+        <div
+          className={`mr-4 rounded-[12px] border bg-bg px-3.5 py-2.5 text-sm shadow-[0_1px_4px_rgba(24,24,27,0.03)] ${
+            item.streaming ? 'border-accent-border' : 'border-hairline'
+          }`}
+        >
           <ChatMarkdown text={item.text} />
-          {onSaveNote && (
+          {item.streaming && <span className="mt-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />}
+          {onSaveNote && !item.streaming && (
             <div className="mt-2">
               <Button variant="default" icon="edit_note" onClick={onSaveNote}>
                 Als Notiz speichern
@@ -686,7 +736,7 @@ function ChatBubble({
       ) : null
     case 'activity':
       return (
-        <details className="border border-hairline px-3 py-1.5 text-xs text-muted">
+        <details className="rounded-[10px] border border-hairline bg-sidebar px-3 py-1.5 text-xs text-muted">
           <summary className="cursor-pointer select-none font-mono">
             {activitySummaryLine(item, { live: busy, elapsedSec: busy ? elapsedSec : undefined })}
           </summary>
@@ -719,12 +769,18 @@ function ChatBubble({
       )
     case 'summary':
       return (
-        <p className="text-xs text-muted">
-          {item.phase === 'completed' ? 'Kontext zusammengefasst' : 'Kontext wird zusammengefasst…'}
+        <p className={`text-xs ${item.phase === 'error' ? 'text-bad' : 'text-muted'}`}>
+          {item.phase === 'completed'
+            ? item.fallback
+              ? 'Kontext gekürzt (Fallback-Kopie)'
+              : 'Kontext zusammengefasst'
+            : item.phase === 'error'
+              ? 'Kontext-Zusammenfassung fehlgeschlagen (Verlauf unverändert)'
+              : 'Kontext wird zusammengefasst…'}
         </p>
       )
     case 'request':
-      return <p className="border border-warn bg-warn-bg px-3 py-2 text-xs text-warn">{item.text}</p>
+      return <p className="rounded-[10px] border border-warn-border bg-warn-bg px-3 py-2 text-xs text-warn">{item.text}</p>
     case 'run_end':
       if (item.status === 'finished') return null
       return (

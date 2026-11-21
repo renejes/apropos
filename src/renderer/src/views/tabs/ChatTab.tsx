@@ -10,7 +10,7 @@ import { Badge, Card, EmptyState, Icon, fmtDate } from '../../components/ui'
 export default function ChatTab({ state }: { state: ProjectState }) {
   return (
     <div className="mx-auto max-w-3xl">
-      <div className="mb-4 flex items-start gap-2 border border-info bg-info-bg p-3 text-xs leading-relaxed text-info">
+      <div className="mb-4 flex items-start gap-2 rounded-[10px] border border-info-border bg-info-bg p-3 text-xs leading-relaxed text-info">
         <Icon name="history_edu" className="icon-sm mt-0.5 shrink-0" />
         <p>
           <strong>Archiviertes Sitzungsprotokoll — nur Ansicht.</strong> Der Live-Chat mit dem Cursor-Agenten läuft links im

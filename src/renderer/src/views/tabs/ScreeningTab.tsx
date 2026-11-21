@@ -84,13 +84,17 @@ export default function ScreeningTab({
 
   return (
     <div className="mx-auto max-w-3xl">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-4 inline-flex flex-wrap items-center gap-0.5 rounded-[9px] bg-[#e9eaee] p-[3px]">
         {FILTERS.map((f) => (
           <button
             key={f.id}
             type="button"
             onClick={() => setFilter(f.id)}
-            className={`border px-2.5 py-1 text-xs ${filter === f.id ? 'border-line bg-fg text-bg' : 'border-hairline text-muted hover:text-fg'}`}
+            className={`cursor-pointer rounded-[6px] px-2.5 py-1 text-xs transition-all ${
+              filter === f.id
+                ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'font-medium text-secondary hover:text-fg'
+            }`}
           >
             {f.label}
             {f.id === 'open' && counts.open > 0 && <span className="ml-1">{counts.open}</span>}

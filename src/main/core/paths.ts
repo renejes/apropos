@@ -25,6 +25,10 @@ export function agentSettingsPath(): string {
   return join(appDataDir(), 'agent-settings.json')
 }
 
+export function agentSkillsDir(): string {
+  return join(appDataDir(), 'skills')
+}
+
 export const DEFAULT_MCP_PORT = 8790
 
 /** Leichter Ingest neben MCP — Hooks sollen kein Streamable-HTTP-Handshake machen. */

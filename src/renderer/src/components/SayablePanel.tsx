@@ -3,9 +3,9 @@ import { sayableItems, type SayableTone } from '../../../shared/sayable'
 import { Card, SectionTitle } from './ui'
 
 const TONE: Record<SayableTone, string> = {
-  green: 'border-ok bg-ok-bg text-ok',
-  yellow: 'border-warn bg-warn-bg text-warn',
-  red: 'border-bad bg-bad-bg text-bad',
+  green: 'border-ok-border bg-ok-bg text-ok',
+  yellow: 'border-warn-border bg-warn-bg text-warn',
+  red: 'border-bad-border bg-bad-bg text-bad',
 }
 
 export default function SayablePanel({ state }: { state: ProjectState }) {
@@ -19,7 +19,7 @@ export default function SayablePanel({ state }: { state: ProjectState }) {
       </p>
       <ul className="space-y-2">
         {items.map((it) => (
-          <li key={it.id} className={`border px-3 py-2 text-sm ${TONE[it.tone]}`}>
+          <li key={it.id} className={`rounded-[10px] border px-3 py-2 text-sm ${TONE[it.tone]}`}>
             <span className="font-medium">{it.title}</span>
             <span className="mt-0.5 block text-xs opacity-80">{it.reason}</span>
           </li>

@@ -111,7 +111,7 @@ export default function ReportsTab({ state, onReload }: { state: ProjectState; o
     <div className="flex h-full gap-4">
       <div className="w-72 shrink-0 space-y-2 overflow-y-auto">
         {versions.map((v, i) => (
-          <Card key={v.id} className={`cursor-pointer p-3 ${selectedId === v.id ? '!border-line' : ''}`}>
+          <Card key={v.id} className={`cursor-pointer p-3 transition-colors ${selectedId === v.id ? '!border-accent bg-accent-soft/30' : 'hover:border-accent-border'}`}>
             <button className="w-full text-left" onClick={() => setSelectedId(v.id)}>
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs font-semibold text-fg">{v.snapshot_hash}</span>

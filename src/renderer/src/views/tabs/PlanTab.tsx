@@ -224,7 +224,7 @@ export default function PlanTab({
   }
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto p-5">
+    <div className="h-full min-h-0 overflow-y-auto bg-desk p-5">
       <div className="mx-auto max-w-3xl space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -251,7 +251,7 @@ export default function PlanTab({
         </div>
 
         {pending && (
-          <div className="border border-warn bg-warn-bg px-3 py-2 text-sm">
+          <div className="rounded-[10px] border border-warn-border bg-warn-bg px-3.5 py-2.5 text-sm">
             Die KI hat einen neuen Entwurf hinterlegt. Der bindende Plan gilt, bis du bestätigst.
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" className="text-xs underline decoration-dotted" onClick={() => setShowPending(true)}>
@@ -264,7 +264,7 @@ export default function PlanTab({
           </div>
         )}
 
-        {error && <div className="border border-warn bg-warn-bg px-3 py-2 text-sm text-warn">{error}</div>}
+        {error && <div className="rounded-[10px] border border-warn-border bg-warn-bg px-3.5 py-2 text-sm text-warn">{error}</div>}
 
         <Card className="p-4">
           <SectionTitle>Stand</SectionTitle>
@@ -330,8 +330,8 @@ function StepList({ steps }: { steps: ReturnType<typeof buildPlanSteps> }) {
       {steps.map((step, i) => (
         <li key={step.id} className="flex items-start gap-3 px-1 py-1">
           <span
-            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center border font-mono text-[10px] ${
-              step.done ? 'border-ok bg-ok text-bg' : 'border-hairline text-muted'
+            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border font-mono text-[10px] font-semibold ${
+              step.done ? 'border-ok bg-ok text-white' : 'border-line bg-bg text-muted'
             }`}
           >
             {step.done ? '✓' : i + 1}
@@ -368,7 +368,7 @@ function BriefEditor({
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm({ ...form, [key]: value })
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto p-5">
+    <div className="h-full min-h-0 overflow-y-auto bg-desk p-5">
       <div className="mx-auto max-w-3xl">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium">{hasExisting ? 'Plan bearbeiten' : 'Plan von Hand'}</h2>
@@ -388,7 +388,7 @@ function BriefEditor({
           Speichern legt eine neue Fassung an, nichts wird überschrieben. Bestätigen macht den Plan bindend — danach darf
           die KI suchen. Teilfragen in der operativen Liste ändert die KI mit plan_research.
         </p>
-        {error && <div className="mb-4 border border-warn bg-warn-bg px-3 py-2 text-sm text-warn">{error}</div>}
+        {error && <div className="mb-4 rounded-[10px] border border-warn-border bg-warn-bg px-3.5 py-2 text-sm text-warn">{error}</div>}
 
         <Field label="Lieferform">
           <select
@@ -690,7 +690,7 @@ function SeedFilesCard({ state, onReload }: { state: ProjectState; onReload: () 
 
   return (
     <div
-      className={dropOver ? 'ring-2 ring-fg' : ''}
+      className={dropOver ? 'rounded-[12px] ring-2 ring-accent' : ''}
       onDragOver={(e) => {
         e.preventDefault()
         setDropOver(true)

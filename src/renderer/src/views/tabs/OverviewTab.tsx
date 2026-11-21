@@ -246,8 +246,8 @@ function LageBlock({
 
 function LadderStep({ n, title, desc, action }: { n: number; title: string; desc: string; action?: ReactNode }) {
   return (
-    <div className="flex items-start gap-3 border border-hairline p-3">
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center border border-line bg-fg font-mono text-xs text-bg">
+    <div className="flex items-start gap-3 rounded-[10px] border border-hairline bg-bg p-3">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent font-mono text-xs font-semibold text-white">
         {n}
       </span>
       <div className="min-w-0 flex-1">

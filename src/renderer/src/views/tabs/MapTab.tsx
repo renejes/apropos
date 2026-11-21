@@ -337,13 +337,17 @@ function Segment<T extends string>({
   options: Array<{ id: T; label: string }>
 }) {
   return (
-    <div className="inline-flex border border-hairline bg-bg p-0.5">
+    <div className="inline-flex gap-0.5 rounded-[9px] bg-[#e9eaee] p-[3px]">
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
           onClick={() => onChange(o.id)}
-          className={`px-2.5 py-1 text-xs ${value === o.id ? 'bg-fg text-bg' : 'text-muted hover:bg-fg hover:text-bg'}`}
+          className={`cursor-pointer rounded-[6px] px-2.5 py-1 text-xs transition-all ${
+            value === o.id
+              ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+              : 'font-medium text-secondary hover:text-fg'
+          }`}
         >
           {o.label}
         </button>

@@ -118,17 +118,17 @@ export default function NotebookView({
   }, [center])
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="shrink-0 border-b border-hairline px-6 pt-5 pb-3">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      <header className="shrink-0 border-b border-line bg-sidebar/90 px-6 pt-4 pb-3 backdrop-blur-sm">
         <div className="flex items-center gap-2">
-          <h1 className="truncate text-lg">{state.project.title}</h1>
+          <h1 className="truncate text-[17px] font-bold tracking-[-0.015em] text-fg">{state.project.title}</h1>
           <Badge tone="violet">Notebook</Badge>
         </div>
-        <p className="mt-1 text-sm text-muted">Quellen links, Chat und Notizen in der Mitte. Alles Markdown.</p>
+        <p className="mt-0.5 text-[13px] text-secondary">Quellen links, Chat und Notizen in der Mitte. Alles Markdown.</p>
         {linked && (
-          <p className="mt-2 text-xs text-muted">
+          <p className="mt-1.5 text-xs text-muted">
             Korpus aus Research „{linked.title}“.{' '}
-            <button type="button" className="underline" onClick={() => onOpenProject?.(linked.id)}>
+            <button type="button" className="cursor-pointer font-semibold text-accent hover:underline" onClick={() => onOpenProject?.(linked.id)}>
               Research öffnen
             </button>
             . Quellen nur dort anlegen.
@@ -145,10 +145,10 @@ export default function NotebookView({
         onDragLeave={() => setDropOver(false)}
         onDrop={onDrop}
       >
-        <aside className={`flex w-72 shrink-0 flex-col border-r border-line ${dropOver ? 'ring-2 ring-inset ring-fg' : ''}`}>
-          <section className="border-b border-hairline p-3">
+        <aside className={`flex w-72 shrink-0 flex-col border-r border-line bg-sidebar ${dropOver ? 'ring-2 ring-inset ring-accent bg-accent-soft/40' : ''}`}>
+          <section className="border-b border-line p-3">
             <div className="mb-2 flex items-center justify-between">
-              <h2 className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Quellen</h2>
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Quellen</h2>
               {!corpusLocked && (
                 <Button
                   variant="ghost"
@@ -211,8 +211,10 @@ export default function NotebookView({
                   <li key={d.id}>
                     <button
                       type="button"
-                      className={`w-full truncate px-1 py-0.5 text-left text-xs ${
-                        center.kind === 'document' && center.id === d.id ? 'bg-fg text-bg' : 'hover:bg-fg hover:text-bg'
+                      className={`w-full cursor-pointer truncate rounded-[8px] px-2 py-1 text-left text-xs transition-colors ${
+                        center.kind === 'document' && center.id === d.id
+                          ? 'bg-accent-soft font-semibold text-accent'
+                          : 'text-fg hover:bg-bg'
                       }`}
                       onClick={() => setCenter({ kind: 'document', id: d.id })}
                     >
@@ -224,9 +226,9 @@ export default function NotebookView({
             </ul>
           </section>
 
-          <section className="min-h-0 flex-1 overflow-y-auto border-b border-hairline p-3">
+          <section className="min-h-0 flex-1 overflow-y-auto border-b border-line p-3">
             <div className="mb-2 flex items-center justify-between">
-              <h2 className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Notizen</h2>
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Notizen</h2>
               <Button
                 variant="ghost"
                 icon="add"
@@ -252,8 +254,10 @@ export default function NotebookView({
                     <button
                       type="button"
                       onClick={() => setCenter({ kind: 'note', id: n.id })}
-                      className={`w-full px-2 py-1.5 text-left text-sm ${
-                        center.kind === 'note' && center.id === n.id ? 'bg-fg text-bg' : 'hover:bg-fg hover:text-bg'
+                      className={`w-full cursor-pointer rounded-[9px] border px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                        center.kind === 'note' && center.id === n.id
+                          ? 'border-accent-border bg-accent-soft font-semibold text-accent'
+                          : 'border-transparent text-fg hover:border-line hover:bg-bg'
                       }`}
                     >
                       <span className="block truncate">{n.title}</span>
@@ -266,7 +270,7 @@ export default function NotebookView({
           </section>
 
           <section className="max-h-40 overflow-y-auto p-3">
-            <h2 className="mb-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Artefakte</h2>
+            <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Artefakte</h2>
             {artifacts.length === 0 ? (
               <p className="text-xs text-muted">HTML/Tabellen legt der Agent unter artifacts/ ab.</p>
             ) : (
@@ -276,8 +280,10 @@ export default function NotebookView({
                     <button
                       type="button"
                       onClick={() => setCenter({ kind: 'artifact', path: a.path })}
-                      className={`w-full truncate px-2 py-1 text-left text-xs ${
-                        center.kind === 'artifact' && center.path === a.path ? 'bg-fg text-bg' : 'hover:bg-fg hover:text-bg'
+                      className={`w-full cursor-pointer truncate rounded-[8px] px-2 py-1 text-left text-xs transition-colors ${
+                        center.kind === 'artifact' && center.path === a.path
+                          ? 'bg-accent-soft font-semibold text-accent'
+                          : 'text-fg hover:bg-bg'
                       }`}
                     >
                       {a.path}
@@ -381,8 +387,8 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center border-b px-3 py-2.5 text-sm whitespace-nowrap ${
-        active ? 'border-line text-fg' : 'border-transparent text-muted hover:text-fg'
+      className={`inline-flex cursor-pointer items-center border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
+        active ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
       }`}
     >
       {children}
@@ -468,7 +474,7 @@ function NoteEditor({
       <textarea
         value={body}
         onChange={(e) => setBody(e.target.value)}
-        className="field min-h-0 flex-1 resize-none rounded-none border-0 p-4 font-mono text-sm leading-relaxed"
+        className="min-h-0 flex-1 resize-none border-0 bg-bg p-5 font-mono text-sm leading-relaxed text-fg focus:outline-none"
         placeholder="Markdown …"
       />
       {note.citations.length > 0 && (

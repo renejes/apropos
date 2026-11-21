@@ -1,5 +1,6 @@
 /**
- * Stream-Helfer für den In-App-Chat. Cursor liefert teils Snapshots, teils Deltas.
+ * Stream-Helfer für den In-App-Chat. Cursor liefert teils Live-Deltas (`onDelta`),
+ * teils finale Blöcke (`run.stream()`).
  */
 
 import type { AgentChatEvent } from './agent'
@@ -34,20 +35,20 @@ export function formatUsageLine(input: {
   totalTokens?: number
 }): string {
   const bits: string[] = []
-  if (input.totalTokens) bits.push(`${input.totalTokens} Tokens`)
-  if (input.inputTokens) bits.push(`${input.inputTokens}↓`)
-  if (input.outputTokens) bits.push(`${input.outputTokens}↑`)
+  if (input.totalTokens) bits.push(`${input.totalTokens.toLocaleString('de-DE')} Tokens`)
+  if (input.inputTokens) bits.push(`${input.inputTokens.toLocaleString('de-DE')}↓`)
+  if (input.outputTokens) bits.push(`${input.outputTokens.toLocaleString('de-DE')}↑`)
   return bits.join(' · ')
 }
 
 export type ReducedChatItem =
   | { kind: 'user'; text: string }
-  | { kind: 'assistant'; text: string }
-  | { kind: 'thinking'; text: string }
+  | { kind: 'assistant'; text: string; streaming?: boolean }
+  | { kind: 'thinking'; text: string; streaming?: boolean }
   | { kind: 'tool'; callId: string; name: string; status: 'running' | 'completed' | 'error' }
   | { kind: 'status'; text: string }
   | { kind: 'request'; text: string }
-  | { kind: 'summary'; phase: 'started' | 'completed' }
+  | { kind: 'summary'; phase: 'started' | 'completed' | 'error'; fallback?: boolean }
   | { kind: 'run_end'; status: 'finished' | 'error' | 'cancelled'; error?: string }
 
 export type ActivityTool = {
@@ -75,16 +76,46 @@ export function reduceChatEvents(events: AgentChatEvent[]): ReducedChatItem[] {
       case 'user':
         items.push({ kind: 'user', text: e.text })
         break
+      case 'assistant_delta': {
+        if (!e.text) break
+        const last = items[items.length - 1]
+        if (last?.kind === 'assistant' && last.streaming) last.text += e.text
+        else items.push({ kind: 'assistant', text: e.text, streaming: true })
+        break
+      }
       case 'assistant': {
         const last = items[items.length - 1]
-        if (last?.kind === 'assistant') last.text = mergeStreamText(last.text, e.text)
-        else items.push({ kind: 'assistant', text: e.text })
+        if (last?.kind === 'assistant') {
+          if (last.streaming) {
+            last.text = e.text
+            last.streaming = false
+          } else {
+            last.text = mergeStreamText(last.text, e.text)
+          }
+        } else {
+          items.push({ kind: 'assistant', text: e.text, streaming: false })
+        }
+        break
+      }
+      case 'thinking_delta': {
+        if (!e.text) break
+        const last = items[items.length - 1]
+        if (last?.kind === 'thinking' && last.streaming) last.text += e.text
+        else items.push({ kind: 'thinking', text: e.text, streaming: true })
         break
       }
       case 'thinking': {
         const last = items[items.length - 1]
-        if (last?.kind === 'thinking') last.text = mergeStreamText(last.text, e.text)
-        else items.push({ kind: 'thinking', text: e.text })
+        if (last?.kind === 'thinking') {
+          if (last.streaming) {
+            last.text = e.text
+            last.streaming = false
+          } else {
+            last.text = mergeStreamText(last.text, e.text)
+          }
+        } else {
+          items.push({ kind: 'thinking', text: e.text, streaming: false })
+        }
         break
       }
       case 'tool': {
@@ -105,8 +136,12 @@ export function reduceChatEvents(events: AgentChatEvent[]): ReducedChatItem[] {
         break
       case 'summary': {
         const last = [...items].reverse().find((i) => i.kind === 'summary')
-        if (last?.kind === 'summary' && last.phase === 'started' && e.phase === 'completed') last.phase = 'completed'
-        else items.push({ kind: 'summary', phase: e.phase })
+        if (last?.kind === 'summary' && last.phase === 'started' && (e.phase === 'completed' || e.phase === 'error')) {
+          last.phase = e.phase
+          last.fallback = e.fallback
+        } else {
+          items.push({ kind: 'summary', phase: e.phase, fallback: e.fallback })
+        }
         break
       }
       case 'usage':
@@ -174,4 +209,3 @@ export function activitySummaryLine(
   if (bits.length === 0 && activity.statuses.length > 0) return activity.statuses[activity.statuses.length - 1] ?? 'Arbeitet'
   return bits.join(' · ') || 'Arbeitet'
 }
-

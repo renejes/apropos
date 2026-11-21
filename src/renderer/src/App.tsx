@@ -66,23 +66,34 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full bg-bg text-fg">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-line">
-        <div className="border-b border-hairline px-4 py-3">
-          <div className="font-mono text-[13px] tracking-[0.04em] text-fg">{APP_NAME}</div>
-          <div className="text-sm">Transparente KI-Research</div>
+    <div className="flex h-full bg-desk text-fg">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-sidebar">
+        <div className="flex items-center gap-2.5 border-b border-line px-4 py-3.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-accent text-white shadow-[0_2px_6px_rgba(2,132,199,0.28)]">
+            <Icon name="book_check" className="!text-[17px]" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[14.5px] font-bold tracking-[-0.01em] text-fg leading-tight">{APP_NAME}</div>
+            <div className="text-[11.5px] text-muted leading-tight">Transparente KI-Research</div>
+          </div>
         </div>
 
-        <div className="flex items-center justify-between px-4 pt-4 pb-2">
-          <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Projekte</span>
-          <Button variant="ghost" onClick={() => setShowNew(true)} title="Neues Projekt">
-            +
-          </Button>
+        <div className="flex items-center justify-between px-4 pt-3.5 pb-2">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Projekte</span>
+          <button
+            type="button"
+            onClick={() => setShowNew(true)}
+            title="Neues Projekt"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-bg px-2.5 py-1 text-[11px] font-semibold text-fg transition-colors hover:border-accent hover:text-accent"
+          >
+            <Icon name="add" className="!text-[12px]" />
+            Neu
+          </button>
         </div>
 
-        <nav className="flex-1 space-y-px overflow-y-auto px-2 pb-2">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-2.5 pb-3">
           {projects.length === 0 && (
-            <div className="px-2 py-6 text-xs text-muted">
+            <div className="rounded-[10px] border border-dashed border-line bg-bg/60 px-3 py-5 text-center text-xs text-muted">
               Noch keine Projekte.
               <br />
               Lege eines an — oder lass deine KI per MCP eines anlegen.
@@ -91,22 +102,37 @@ export default function App() {
           {projects.map((p) => {
             const active = selectedId === p.id && view === 'project'
             return (
-              <div key={p.id} className={`group flex items-stretch ${active ? 'bg-fg text-bg' : 'hover:bg-fg hover:text-bg'}`}>
+              <div
+                key={p.id}
+                className={`group flex items-stretch rounded-[10px] border transition-colors ${
+                  active
+                    ? 'border-accent-border bg-accent-soft text-accent shadow-[0_1px_3px_rgba(2,132,199,0.08)]'
+                    : 'border-transparent text-fg hover:border-line hover:bg-bg'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedId(p.id)
                     setView('project')
                   }}
-                  className="min-w-0 flex-1 px-3 py-2 text-left"
+                  className="min-w-0 flex-1 cursor-pointer px-3 py-2 text-left"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm">{p.title}</span>
+                    <span className={`truncate text-[13px] ${active ? 'font-semibold text-accent' : 'font-medium text-fg'}`}>
+                      {p.title}
+                    </span>
                     {p.pending_count > 0 && (
-                      <span className={`font-mono text-xs ${active ? 'text-bg' : 'text-warn'}`}>{p.pending_count}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-px font-mono text-[10.5px] font-semibold ${
+                          active ? 'bg-accent text-white' : 'bg-warn-bg text-warn'
+                        }`}
+                      >
+                        {p.pending_count}
+                      </span>
                     )}
                   </div>
-                  <div className={`mt-0.5 font-mono text-[11px] ${active ? 'text-bg/70' : 'group-hover:text-bg/70 text-muted'}`}>
+                  <div className={`mt-0.5 text-[11px] ${active ? 'text-accent/80' : 'text-muted'}`}>
                     {p.kind === 'notebook'
                       ? `Notebook · ${p.note_count} Notizen · ${p.source_count} Belege`
                       : `${p.source_count} Quellen · ${p.signed_count} frei · ${p.mode === 'academic' ? 'akademisch' : 'business'}`}
@@ -116,7 +142,11 @@ export default function App() {
                   type="button"
                   title="Projekt löschen"
                   onClick={() => setDeleteTarget(p)}
-                  className={`shrink-0 px-2 ${active ? 'text-bg/70 hover:text-bg' : 'text-muted opacity-0 group-hover:opacity-100 group-hover:text-bg'}`}
+                  className={`shrink-0 cursor-pointer rounded-r-[9px] px-2 transition-opacity ${
+                    active
+                      ? 'text-accent/60 hover:text-bad'
+                      : 'text-muted opacity-0 group-hover:opacity-100 hover:text-bad'
+                  }`}
                 >
                   <Icon name="delete" className="icon-sm" />
                 </button>
@@ -125,17 +155,21 @@ export default function App() {
           })}
         </nav>
 
-        <div className="border-t border-hairline p-2">
+        <div className="border-t border-line p-2.5">
           <button
+            type="button"
             onClick={() => setView('settings')}
-            className={`flex w-full items-center gap-2 px-3 py-2 text-sm ${
-              view === 'settings' ? 'bg-fg text-bg' : 'text-muted hover:bg-fg hover:text-bg'
+            className={`flex w-full cursor-pointer items-center gap-2 rounded-[9px] border px-3 py-2 text-[13px] font-medium transition-colors ${
+              view === 'settings'
+                ? 'border-accent-border bg-accent-soft font-semibold text-accent'
+                : 'border-transparent text-secondary hover:border-line hover:bg-bg hover:text-fg'
             }`}
           >
+            <Icon name="settings" className="icon-sm" />
             Einstellungen
             {mcpRunning != null && (
               <span
-                className={`ml-auto h-2 w-2 ${mcpRunning ? 'bg-ok' : 'bg-bad'}`}
+                className={`ml-auto h-2 w-2 rounded-full ${mcpRunning ? 'bg-ok' : 'bg-bad'}`}
                 title={mcpRunning ? 'MCP läuft' : 'MCP gestoppt — App muss gestartet sein; Agent-Modus, nicht Chat'}
               />
             )}
@@ -143,14 +177,14 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 overflow-hidden">
+      <main className="min-w-0 flex-1 overflow-hidden bg-bg">
         {view === 'settings' ? (
           <SettingsView onSeeded={refresh} />
         ) : selectedId ? (
           <ProjectView key={selectedId} projectId={selectedId} onChanged={refresh} onOpenProject={(id) => setSelectedId(id)} />
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-muted">
-            <p className="max-w-md text-center text-sm">
+          <div className="flex h-full flex-col items-center justify-center gap-2 bg-desk text-muted">
+            <p className="max-w-md text-center text-sm text-secondary">
               Wähle links ein Projekt. Research läuft im Agent-Chat — Notebook über Quellen und Notizen.
             </p>
           </div>
@@ -173,7 +207,7 @@ export default function App() {
 
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-fg/30 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
           onClick={() => {
             if (!deleteBusy) {
               setDeleteTarget(null)
@@ -185,16 +219,16 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-project-title"
-            className="w-full max-w-md border border-line bg-bg p-6"
+            className="w-full max-w-md rounded-[16px] border border-hairline bg-bg p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !deleteBusy) setDeleteTarget(null)
             }}
           >
-            <h2 id="delete-project-title" className="text-base">
+            <h2 id="delete-project-title" className="text-base font-bold text-fg">
               Projekt löschen
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-muted">
+            <p className="mt-2 text-sm leading-relaxed text-secondary">
               „{deleteTarget.title}“ wird unwiderruflich entfernt — Quellen, Korpus, Chats und der Agent-Workspace. Ein
               Easy-Writing-Ordner auf der Platte bleibt.
             </p>

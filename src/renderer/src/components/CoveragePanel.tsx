@@ -148,7 +148,7 @@ export default function CoveragePanel({
               <div
                 key={`${g.kind}-${g.entity_id}`}
                 onClick={onClick}
-                className={`flex items-start gap-2 border border-warn bg-warn-bg px-3 py-2 ${onClick ? 'cursor-pointer' : ''}`}
+                className={`flex items-start gap-2 rounded-[10px] border border-warn-border bg-warn-bg px-3 py-2 ${onClick ? 'cursor-pointer' : ''}`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2">

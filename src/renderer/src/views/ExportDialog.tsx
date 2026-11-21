@@ -179,22 +179,22 @@ export default function ExportDialog({
   const destDisabled = kind === 'easy-writing' && !scope
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fg/30 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-title"
-        className="w-full max-w-lg border border-line bg-bg p-6"
+        className="w-full max-w-lg rounded-[16px] border border-hairline bg-bg p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onClose()
         }}
       >
-        <h2 id="export-title" className="text-base">
+        <h2 id="export-title" className="text-base font-bold text-fg">
           Export
         </h2>
         <fieldset className="mt-4">
-          <legend className="mb-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Format</legend>
+          <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Format</legend>
           <label className="flex items-center gap-2 text-sm">
             <input type="radio" name="export-kind" checked={kind === 'penwright'} onChange={() => setKind('penwright')} />
             Penwright — Bibliografie &amp; Research-Dossier
@@ -215,7 +215,7 @@ export default function ExportDialog({
 
         {kind === 'penwright' && (
           <fieldset className="mt-4">
-            <legend className="mb-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Penwright-Projekt</legend>
+            <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Penwright-Projekt</legend>
             <p className="mb-2 text-sm leading-relaxed text-muted">
               Aktualisiert <code className="font-mono text-xs">references.bib</code> (inkl. verlinkter PDFs ohne Kopie) und{' '}
               <code className="font-mono text-xs">apropos-dossier.md</code>. Jedes weitere „Übernehmen“ synchronisiert automatisch live nach Penwright.
@@ -248,7 +248,7 @@ export default function ExportDialog({
 
         {kind === 'easy-writing' && (
           <fieldset className="mt-4">
-            <legend className="mb-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Ziel</legend>
+            <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Ziel</legend>
             <p className="mb-2 text-sm leading-relaxed text-muted">
               Schreibt <code className="font-mono text-xs">research.mdx</code> und die Bibliografie. Schreibkapitel bleiben leer bzw.
               unangetastet. Beim Export in Easy Writing das Dossier abwählen.

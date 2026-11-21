@@ -197,20 +197,24 @@ export default function DeskTab({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-5 py-3">
-        {filters.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            onClick={() => setFilter(f.id)}
-            className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-sm ${
-              filter === f.id ? 'border-line bg-fg text-bg' : 'border-hairline text-muted hover:text-fg'
-            }`}
-          >
-            {f.label}
-            {f.id !== 'all' && counts[f.id] > 0 && <Badge tone={f.id === 'open' ? 'amber' : 'slate'}>{counts[f.id]}</Badge>}
-          </button>
-        ))}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-sidebar/60 px-5 py-2.5">
+        <div className="inline-flex rounded-[9px] bg-[#e9eaee] p-[3px] gap-0.5">
+          {filters.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilter(f.id)}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-xs transition-all ${
+                filter === f.id
+                  ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                  : 'font-medium text-secondary hover:text-fg'
+              }`}
+            >
+              {f.label}
+              {f.id !== 'all' && counts[f.id] > 0 && <Badge tone={f.id === 'open' ? 'amber' : 'slate'}>{counts[f.id]}</Badge>}
+            </button>
+          ))}
+        </div>
         {surface === 'human' && state.sources.some((s) => s.review_status === 'human_signed') && (
           <span className="ml-auto flex gap-2">
             <Button
@@ -266,7 +270,7 @@ export default function DeskTab({
           Nur zum Zuschauen, während die KI sucht und liest. Übernehmen passiert auf dem Human Desk.
         </p>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 overflow-y-auto bg-desk p-5">
         {visible.length === 0 ? (
           <EmptyState
             icon="folder"
@@ -283,10 +287,12 @@ export default function DeskTab({
                   setSelectedId(folder.id)
                   setRange(null)
                 }}
-                className="border border-hairline bg-bg p-4 text-left hover:bg-wash"
+                className="cursor-pointer rounded-[12px] border border-hairline bg-bg p-4 text-left shadow-[0_2px_10px_rgba(24,24,27,0.035)] transition-all hover:-translate-y-[1px] hover:border-accent-border hover:shadow-[0_8px_20px_rgba(2,132,199,0.08)]"
               >
                 <div className="mb-2 flex items-start justify-between gap-2">
-                  <Icon name={pileIcon(folder.pile)} className="!text-[22px] text-muted" />
+                  <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-accent-soft text-accent">
+                    <Icon name={pileIcon(folder.pile)} className="!text-[17px]" />
+                  </span>
                   <div className="flex flex-wrap justify-end gap-1">
                     {(folder.source?.is_retracted === 1 || folder.candidate?.is_retracted) && (
                       <Badge tone="red" icon="warning">
@@ -422,7 +428,7 @@ function FolderOpen({
             {suggestion && <Badge tone="sky">DOI-Vorschlag</Badge>}
           </div>
           {(source?.is_retracted === 1 || candidate?.is_retracted) && (
-            <div className="mb-3 border border-bad bg-bad-bg p-3 text-xs text-bad">
+            <div className="mb-3 rounded-[10px] border border-bad-border bg-bad-bg p-3 text-xs text-bad">
               <div className="font-semibold">WARNUNG: Zurückgezogene Publikation (Retracted)</div>
               <p className="mt-1">
                 {source?.retraction_note ??
@@ -506,7 +512,7 @@ function FolderOpen({
               )}
               {source.verbatim_quote && (
                 <Field label="Beleg">
-                  <blockquote className="border-l-4 border-line bg-wash p-3 text-[13px] italic">„{source.verbatim_quote}“</blockquote>
+                  <blockquote className="rounded-r-[8px] border-l-4 border-accent bg-accent-soft/60 p-3 text-[13px] italic">„{source.verbatim_quote}“</blockquote>
                 </Field>
               )}
               {state.extractions.filter((e) => e.source_id === source.id).length > 0 && (

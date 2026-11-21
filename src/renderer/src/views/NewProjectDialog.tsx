@@ -45,28 +45,26 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
     kind !== null && title.trim().length >= 3 && (kind === 'notebook' || question.trim().length >= 5)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fg/30 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-project-title"
-        className="w-full max-w-lg border border-line bg-bg p-6"
+        className="w-full max-w-lg rounded-[16px] border border-hairline bg-bg p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onClose()
         }}
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 id="new-project-title" className="text-base">
+          <h2 id="new-project-title" className="text-base font-bold text-fg">
             Neues Projekt
           </h2>
-          <Button variant="ghost" onClick={onClose} title="Dialog schließen">
-            ×
-          </Button>
+          <Button variant="ghost" icon="close" onClick={onClose} title="Dialog schließen" />
         </div>
 
-        <p className="mb-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Was möchtest du anlegen?</p>
-        <div className="mb-4 grid grid-cols-2 gap-2">
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Was möchtest du anlegen?</p>
+        <div className="mb-4 grid grid-cols-2 gap-2.5">
           <KindCard
             active={kind === 'research'}
             title="Research"
@@ -83,7 +81,7 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
 
         {kind && (
           <>
-            <label htmlFor="np-title" className="mb-1 block font-mono text-[11px] uppercase tracking-[0.08em] text-muted">
+            <label htmlFor="np-title" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">
               Titel
             </label>
             <input
@@ -99,7 +97,7 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
 
         {kind === 'research' && (
           <>
-            <label htmlFor="np-question" className="mb-1 block font-mono text-[11px] uppercase tracking-[0.08em] text-muted">
+            <label htmlFor="np-question" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">
               Forschungsfrage
             </label>
             <textarea
@@ -111,8 +109,8 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
               className="field mb-3 w-full"
             />
 
-            <label className="mb-1 block font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Modus</label>
-            <div className="mb-5 flex gap-2">
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Modus</label>
+            <div className="mb-5 flex gap-1 rounded-[10px] bg-[#e9eaee] p-1">
               {(
                 [
                   ['academic', 'Akademisch'],
@@ -123,8 +121,10 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
                   key={value}
                   type="button"
                   onClick={() => setMode(value)}
-                  className={`flex flex-1 items-center justify-center border px-3 py-2 text-sm ${
-                    mode === value ? 'border-line bg-fg text-bg' : 'border-line text-muted hover:bg-fg hover:text-bg'
+                  className={`flex flex-1 cursor-pointer items-center justify-center rounded-[7px] px-3 py-1.5 text-[13px] transition-all ${
+                    mode === value
+                      ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'font-medium text-secondary hover:text-fg'
                   }`}
                 >
                   {label}
@@ -134,13 +134,13 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
 
             {peers.length > 0 && (
               <div className="mb-5">
-                <p className="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">
                   Verwandte Research (optional)
                 </p>
                 <p className="mb-2 text-xs text-muted">
                   Die KI darf in übernommene Quellen und PDFs dieser Projekte schauen — z. B. andere Teile einer Hausarbeit.
                 </p>
-                <ul className="max-h-32 space-y-1 overflow-y-auto border border-hairline p-2">
+                <ul className="max-h-32 space-y-1 overflow-y-auto rounded-[10px] border border-hairline bg-sidebar p-2">
                   {peers.map((p) => (
                     <li key={p.id}>
                       <label className="flex items-start gap-2 text-sm">
@@ -195,10 +195,14 @@ function KindCard({
     <button
       type="button"
       onClick={onClick}
-      className={`border px-3 py-3 text-left ${active ? 'border-line bg-fg text-bg' : 'border-line text-fg hover:bg-wash'}`}
+      className={`cursor-pointer rounded-[12px] border px-3.5 py-3 text-left transition-all ${
+        active
+          ? 'border-accent bg-accent-soft text-accent shadow-[0_4px_12px_rgba(2,132,199,0.12)]'
+          : 'border-hairline bg-bg text-fg hover:border-accent-border hover:bg-wash'
+      }`}
     >
-      <div className="text-sm">{title}</div>
-      <p className={`mt-1 text-xs ${active ? 'text-bg/80' : 'text-muted'}`}>{hint}</p>
+      <div className="text-sm font-semibold">{title}</div>
+      <p className={`mt-1 text-xs leading-relaxed ${active ? 'text-accent/80' : 'text-muted'}`}>{hint}</p>
     </button>
   )
 }

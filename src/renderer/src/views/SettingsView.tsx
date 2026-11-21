@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ContactEmailInfo, DataRootInfo, ServerInfo } from '../../../shared/types'
+import type { AgentSkillInfo, AgentSkillKind } from '../../../shared/agent'
 import { CURSOR_PERMISSIONS_JSON, CURSOR_RULE_MDC, cursorMcpJson } from '../../../shared/cursor-onboarding'
 import { Badge, Button, Card, Icon, SectionTitle } from '../components/ui'
 import CursorSettings from '../components/CursorSettings'
@@ -39,10 +40,10 @@ export default function SettingsView({ onSeeded }: { onSeeded: () => void }) {
   const cursorConfig = cursorMcpJson(info.httpUrl)
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-3xl space-y-6 p-8">
+    <div className="h-full overflow-y-auto bg-desk">
+      <div className="mx-auto max-w-3xl space-y-5 p-8">
       <div>
-        <h1 className="text-lg font-semibold">Einstellungen</h1>
+        <h1 className="text-[20px] font-bold tracking-[-0.015em] text-fg">Einstellungen</h1>
         <p className="mt-1 text-sm text-muted">
           Alltagsweg: Cursor-Konto und Modell hier, Research im Agent-Chat des Projekts. MCP-HTTP bleibt für Fremdclients
           (IDE, Goose, Claude Code).
@@ -51,120 +52,11 @@ export default function SettingsView({ onSeeded }: { onSeeded: () => void }) {
 
       <CursorSettings />
 
+      <AgentSkillsCard />
+
       <ContactEmailCard />
 
       <ZoteroCard />
-
-      <Card className="p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <SectionTitle>Eingebauter MCP-Server (Streamable HTTP)</SectionTitle>
-          {info.running ? (
-            <Badge tone="emerald" icon="check_circle">
-              läuft
-            </Badge>
-          ) : (
-            <Badge tone="red" icon="error">
-              gestoppt
-            </Badge>
-          )}
-        </div>
-        <CodeRow label="Endpoint" value={info.httpUrl} onCopy={copy} copied={copied} />
-        {info.running ? (
-          <p className="mt-2 text-xs leading-relaxed text-muted">
-            Nur auf 127.0.0.1 erreichbar; mehrere Clients können gleichzeitig andocken. Werkzeuge greifen nur im{' '}
-            <strong>Agent-Modus</strong>, nicht im Chat.
-          </p>
-        ) : (
-          <div className="mt-3 border border-warn bg-warn-bg px-3 py-2 text-sm leading-relaxed text-warn">
-            MCP läuft nicht. Die App muss gestartet sein (<code className="font-mono text-xs">npm start</code>). In Cursor den{' '}
-            <strong>Agent-Modus</strong> öffnen, nicht den Chat — sonst bleiben die Werkzeuge unsichtbar.
-          </div>
-        )}
-      </Card>
-
-      <Card className="p-5">
-        <SectionTitle>Cursor (empfohlen)</SectionTitle>
-        <p className="mb-2 text-sm text-muted">
-          Nach <code className="font-mono text-xs">.cursor/mcp.json</code> (Projekt) oder{' '}
-          <code className="font-mono text-xs">~/.cursor/mcp.json</code> (global — nötig, wenn das Projekt-MCP in einem Multi-Root-Workspace
-          verschwindet). Anschließend <strong>Agent-Modus</strong> öffnen — im Chat sind MCP-Werkzeuge unsichtbar. Research mit einem{' '}
-          <strong>benannten Modell</strong>, nicht Auto: WebSearch-Hooks feuern unter Auto oft nicht.
-        </p>
-        <pre className="overflow-x-auto bg-fg p-3 text-xs leading-relaxed text-bg">{cursorConfig}</pre>
-        <div className="mt-2">
-          <Button icon="content_copy" onClick={() => copy('cursor', cursorConfig)}>
-            {copied === 'cursor' ? 'Kopiert ✓' : 'mcp.json kopieren'}
-          </Button>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          Kein <code className="font-mono">type</code>-Feld: Cursor erkennt Streamable HTTP am <code className="font-mono">url</code>
-          -Feld. Einstieg im Agent: Werkzeug <code className="font-mono">start_transparent_research</code>. WebSearch darf entdecken;
-          Berichtsquellen nur per <code className="font-mono">fetch_source</code>. WebFetch wird vom Projekt-Hook abgewiesen.
-        </p>
-      </Card>
-
-      <Card className="p-5">
-        <SectionTitle>Cursor-Allowlist (ohne Klick-Orgie)</SectionTitle>
-        <p className="mb-2 text-sm text-muted">
-          Datei <code className="font-mono text-xs">.cursor/permissions.json</code> (liegt im Repo). Cursor Settings → Agents →
-          Approvals: <strong>Allowlist</strong> oder <strong>Auto-review</strong> — sonst fragt Cursor jeden der 10–40 Aufrufe einzeln.
-        </p>
-        <pre className="overflow-x-auto bg-fg p-3 text-xs leading-relaxed text-bg">{CURSOR_PERMISSIONS_JSON}</pre>
-        <div className="mt-2">
-          <Button icon="content_copy" onClick={() => copy('allowlist', CURSOR_PERMISSIONS_JSON)}>
-            {copied === 'allowlist' ? 'Kopiert ✓' : 'permissions.json kopieren'}
-          </Button>
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <SectionTitle>Cursor-Rule (Arbeitsvertrag)</SectionTitle>
-        <p className="mb-2 text-sm text-muted">
-          Cursor hat keine Claude-Hooks. Diese Rule ist der Arbeitsvertrag: WebSearch darf entdecken, Berichtsquellen nur per{' '}
-          <code className="font-mono text-xs">fetch_source</code>. Datei:{' '}
-          <code className="font-mono text-xs">.cursor/rules/transparent-research.mdc</code>.
-        </p>
-        <pre className="max-h-64 overflow-auto bg-fg p-3 text-xs leading-relaxed text-bg">{CURSOR_RULE_MDC}</pre>
-        <div className="mt-2">
-          <Button icon="content_copy" onClick={() => copy('rule', CURSOR_RULE_MDC)}>
-            {copied === 'rule' ? 'Kopiert ✓' : 'Rule kopieren'}
-          </Button>
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <SectionTitle>Optional: stdio (Claude Desktop)</SectionTitle>
-        <pre className="mt-2 overflow-x-auto bg-fg p-3 text-xs leading-relaxed text-bg">{claudeDesktopConfig}</pre>
-        <div className="mt-2 flex gap-2">
-          <Button icon="content_copy" onClick={() => copy('config', claudeDesktopConfig)}>
-            {copied === 'config' ? 'Kopiert ✓' : 'Config kopieren'}
-          </Button>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          In <code className="font-mono">claude_desktop_config.json</code>. Der stdio-Server teilt sich die Datenbank mit dieser App
-          (WAL) und startet über das Electron-Binary im Node-Modus, damit die native SQLite-Bibliothek zur App passt.
-        </p>
-      </Card>
-
-      {info.hookScriptPath && (
-        <Card className="p-5">
-          <SectionTitle>Optional: Claude Code Provenienz-Gate</SectionTitle>
-          <p className="mb-2 text-sm text-muted">
-            Nur für Claude Code. Hooks blockieren weitere Web-Recherche, bis die letzte Quelle dokumentiert ist. Snippet in{' '}
-            <code className="font-mono text-xs">.claude/settings.json</code>:
-          </p>
-          <pre className="overflow-x-auto bg-fg p-3 text-xs leading-relaxed text-bg">{hooksConfig(info.hookScriptPath)}</pre>
-          <div className="mt-2">
-            <Button icon="content_copy" onClick={() => copy('hooks', hooksConfig(info.hookScriptPath!))}>
-              {copied === 'hooks' ? 'Kopiert ✓' : 'Hooks-Config kopieren'}
-            </Button>
-          </div>
-          <p className="mt-2 text-xs leading-relaxed text-muted">
-            Dazu den Skill <code className="font-mono">skills/transparent-research</code>. In Cursor greift stattdessen die Rule oben;
-            der Server erzwingt Provenienz unabhängig vom Client.
-          </p>
-        </Card>
-      )}
 
       <DataRootCard />
 
@@ -176,6 +68,14 @@ export default function SettingsView({ onSeeded }: { onSeeded: () => void }) {
           lokal (local-first).
         </p>
       </Card>
+
+      <McpIntegrationCard
+        info={info}
+        cursorConfig={cursorConfig}
+        claudeDesktopConfig={claudeDesktopConfig}
+        copied={copied}
+        onCopy={copy}
+      />
 
       <Card className="p-5">
         <SectionTitle>Demo</SectionTitle>
@@ -197,7 +97,7 @@ export default function SettingsView({ onSeeded }: { onSeeded: () => void }) {
         {seedMsg && <div className="mt-2 text-xs text-ok">{seedMsg}</div>}
       </Card>
 
-      <div className="flex items-start gap-2 border border-warn bg-warn-bg p-4 text-xs leading-relaxed text-warn">
+      <div className="flex items-start gap-2 rounded-[10px] border border-warn-border bg-warn-bg p-4 text-xs leading-relaxed text-warn">
         <Icon name="info" className="icon-sm mt-0.5 shrink-0" />
         <p>
           <strong>Prinzip:</strong> Alles, was eine KI einträgt, ist eine <em>zu verifizierende Behauptung</em> — kein Fakt. Die App prüft
@@ -436,6 +336,282 @@ function ZoteroCard() {
   )
 }
 
+function AgentSkillsCard() {
+  const [skills, setSkills] = useState<AgentSkillInfo[]>([])
+  const [activeKind, setActiveKind] = useState<AgentSkillKind>('research')
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    void window.api.agentListSkills().then((list) => {
+      setSkills(list)
+      const first = list.find((s) => s.id === 'research') ?? list[0]
+      if (first) setDraft(first.content)
+    })
+  }, [])
+
+  const current = skills.find((s) => s.id === activeKind) ?? null
+  const dirty = current !== null && draft !== current.content
+
+  const selectKind = (kind: AgentSkillKind) => {
+    setActiveKind(kind)
+    setNotice(null)
+    const found = skills.find((s) => s.id === kind)
+    if (found) setDraft(found.content)
+  }
+
+  const save = async () => {
+    if (!current) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const updated = await window.api.agentSaveSkill(current.id, draft)
+      setSkills((cur) => cur.map((s) => (s.id === updated.id ? updated : s)))
+      setDraft(updated.content)
+      setNotice('Gespeichert — gilt ab dem nächsten neuen Chat und wurde in aktive Workspaces übernommen.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reset = async () => {
+    if (!current) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const updated = await window.api.agentResetSkill(current.id)
+      setSkills((cur) => cur.map((s) => (s.id === updated.id ? updated : s)))
+      setDraft(updated.content)
+      setNotice('Auf Standard zurückgesetzt.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!current) return null
+
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <SectionTitle>Agent-Skills</SectionTitle>
+          <p className="text-xs leading-relaxed text-secondary">
+            Diese Regeln fließen direkt ins Preamble neuer Chats ein und werden zusätzlich in jeden Projekt-Workspace geschrieben.
+          </p>
+        </div>
+        <div className="inline-flex gap-0.5 rounded-[9px] bg-[#e9eaee] p-[3px]">
+          {skills.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => selectKind(s.id)}
+              className={`cursor-pointer rounded-[6px] px-3 py-1 text-xs transition-all ${
+                activeKind === s.id
+                  ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                  : 'font-medium text-secondary hover:text-fg'
+              }`}
+            >
+              {s.id === 'research' ? 'Research-Skill' : 'Notebook-Skill'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="text-xs text-muted">{current.description}</p>
+        <Badge tone={current.customized ? 'sky' : 'slate'}>{current.customized ? 'Angepasst' : 'Standard'}</Badge>
+      </div>
+
+      <textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        rows={14}
+        spellCheck={false}
+        className="field w-full resize-y font-mono text-xs leading-relaxed"
+      />
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button variant="primary" icon="save" disabled={busy || !dirty} onClick={() => void save()}>
+          Speichern
+        </Button>
+        <Button icon="reset" disabled={busy || !current.customized} onClick={() => void reset()}>
+          Auf Standard zurücksetzen
+        </Button>
+        {notice && <span className="text-xs font-medium text-ok">{notice}</span>}
+      </div>
+    </Card>
+  )
+}
+
+type McpVariant = 'cursor' | 'allowlist' | 'rule' | 'claude-desktop' | 'claude-code'
+
+function McpIntegrationCard({
+  info,
+  cursorConfig,
+  claudeDesktopConfig,
+  copied,
+  onCopy,
+}: {
+  info: ServerInfo
+  cursorConfig: string
+  claudeDesktopConfig: string
+  copied: string | null
+  onCopy: (label: string, text: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [variant, setVariant] = useState<McpVariant>('cursor')
+
+  return (
+    <Card className="overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-wash/60"
+        aria-expanded={open}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-accent-soft text-accent">
+            <Icon name="plug" className="!text-[16px]" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-fg">MCP-Anbindung (externe Clients)</span>
+              {info.running ? (
+                <Badge tone="emerald">läuft</Badge>
+              ) : (
+                <Badge tone="red">gestoppt</Badge>
+              )}
+            </div>
+            <p className="text-xs text-muted">
+              Optional für Cursor IDE, Claude Desktop oder Claude Code — für den eingebauten Chat nicht nötig.
+            </p>
+          </div>
+        </div>
+        <Icon name={open ? 'expand_less' : 'expand_more'} className="!text-[18px] text-muted" />
+      </button>
+
+      {open && (
+        <div className="space-y-4 border-t border-hairline px-5 py-4">
+          <div>
+            <SectionTitle>Eingebauter MCP-Server (Streamable HTTP)</SectionTitle>
+            <CodeRow label="Endpoint" value={info.httpUrl} onCopy={onCopy} copied={copied} />
+            {info.running ? (
+              <p className="mt-2 text-xs leading-relaxed text-muted">
+                Nur auf 127.0.0.1 erreichbar; mehrere Clients können gleichzeitig andocken. Werkzeuge greifen nur im{' '}
+                <strong>Agent-Modus</strong>, nicht im Chat.
+              </p>
+            ) : (
+              <div className="mt-3 rounded-[10px] border border-warn-border bg-warn-bg px-3.5 py-2.5 text-sm leading-relaxed text-warn">
+                MCP läuft nicht. Die App muss gestartet sein (<code className="font-mono text-xs">npm start</code>).
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-hairline pt-4">
+            <label htmlFor="mcp-variant-select" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">
+              Variante auswählen
+            </label>
+            <select
+              id="mcp-variant-select"
+              value={variant}
+              onChange={(e) => setVariant(e.target.value as McpVariant)}
+              className="field mb-4 w-full text-sm"
+            >
+              <option value="cursor">Cursor IDE — mcp.json (Streamable HTTP, empfohlen)</option>
+              <option value="allowlist">Cursor IDE — Allowlist (permissions.json)</option>
+              <option value="rule">Cursor IDE — Rule / Arbeitsvertrag (transparent-research.mdc)</option>
+              <option value="claude-desktop">Claude Desktop — stdio (claude_desktop_config.json)</option>
+              {info.hookScriptPath && <option value="claude-code">Claude Code — Provenienz-Gate (Hooks)</option>}
+            </select>
+
+            {variant === 'cursor' && (
+              <div>
+                <p className="mb-2 text-sm text-secondary">
+                  Nach <code className="font-mono text-xs">.cursor/mcp.json</code> (Projekt) oder{' '}
+                  <code className="font-mono text-xs">~/.cursor/mcp.json</code> (global). Anschließend <strong>Agent-Modus</strong> öffnen und
+                  mit einem <strong>benannten Modell</strong> arbeiten.
+                </p>
+                <pre className="codeblock">{cursorConfig}</pre>
+                <div className="mt-2">
+                  <Button icon="content_copy" onClick={() => onCopy('cursor', cursorConfig)}>
+                    {copied === 'cursor' ? 'Kopiert ✓' : 'mcp.json kopieren'}
+                  </Button>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  Kein <code className="font-mono">type</code>-Feld: Cursor erkennt Streamable HTTP am <code className="font-mono">url</code>
+                  -Feld. Einstieg im Agent: <code className="font-mono">start_transparent_research</code>.
+                </p>
+              </div>
+            )}
+
+            {variant === 'allowlist' && (
+              <div>
+                <p className="mb-2 text-sm text-secondary">
+                  Datei <code className="font-mono text-xs">.cursor/permissions.json</code>. Cursor Settings → Agents → Approvals:{' '}
+                  <strong>Allowlist</strong> oder <strong>Auto-review</strong> — sonst fragt Cursor jeden Aufruf einzeln.
+                </p>
+                <pre className="codeblock">{CURSOR_PERMISSIONS_JSON}</pre>
+                <div className="mt-2">
+                  <Button icon="content_copy" onClick={() => onCopy('allowlist', CURSOR_PERMISSIONS_JSON)}>
+                    {copied === 'allowlist' ? 'Kopiert ✓' : 'permissions.json kopieren'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {variant === 'rule' && (
+              <div>
+                <p className="mb-2 text-sm text-secondary">
+                  Arbeitsvertrag für Cursor: WebSearch darf entdecken, Berichtsquellen nur per{' '}
+                  <code className="font-mono text-xs">fetch_source</code>. Datei:{' '}
+                  <code className="font-mono text-xs">.cursor/rules/transparent-research.mdc</code>.
+                </p>
+                <pre className="codeblock max-h-64 overflow-auto">{CURSOR_RULE_MDC}</pre>
+                <div className="mt-2">
+                  <Button icon="content_copy" onClick={() => onCopy('rule', CURSOR_RULE_MDC)}>
+                    {copied === 'rule' ? 'Kopiert ✓' : 'Rule kopieren'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {variant === 'claude-desktop' && (
+              <div>
+                <p className="mb-2 text-sm text-secondary">
+                  In <code className="font-mono text-xs">claude_desktop_config.json</code>. Der stdio-Server teilt sich die SQLite-Datenbank
+                  mit dieser App (WAL).
+                </p>
+                <pre className="codeblock">{claudeDesktopConfig}</pre>
+                <div className="mt-2">
+                  <Button icon="content_copy" onClick={() => onCopy('config', claudeDesktopConfig)}>
+                    {copied === 'config' ? 'Kopiert ✓' : 'Config kopieren'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {variant === 'claude-code' && info.hookScriptPath && (
+              <div>
+                <p className="mb-2 text-sm text-secondary">
+                  Nur für Claude Code. Hooks blockieren weitere Web-Recherche, bis die letzte Quelle dokumentiert ist. Snippet in{' '}
+                  <code className="font-mono text-xs">.claude/settings.json</code>:
+                </p>
+                <pre className="codeblock">{hooksConfig(info.hookScriptPath)}</pre>
+                <div className="mt-2">
+                  <Button icon="content_copy" onClick={() => onCopy('hooks', hooksConfig(info.hookScriptPath!))}>
+                    {copied === 'hooks' ? 'Kopiert ✓' : 'Hooks-Config kopieren'}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </Card>
+  )
+}
+
 function CodeRow({
   label,
   value,
@@ -449,7 +625,7 @@ function CodeRow({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <code className="min-w-0 flex-1 truncate bg-wash px-3 py-2 font-mono text-xs">{value}</code>
+      <code className="min-w-0 flex-1 truncate rounded-[8px] border border-hairline bg-wash px-3 py-2 font-mono text-xs">{value}</code>
       <Button variant="ghost" icon={copied === label ? 'check' : 'content_copy'} onClick={() => onCopy(label, value)} title="Kopieren" />
     </div>
   )

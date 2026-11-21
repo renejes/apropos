@@ -35,7 +35,7 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 function Warn({ children }: { children: ReactNode }) {
-  return <div className="mt-3 border border-warn bg-warn-bg px-3 py-2 text-sm leading-relaxed text-warn">{children}</div>
+  return <div className="mt-3 rounded-[10px] border border-warn-border bg-warn-bg px-3.5 py-2.5 text-sm leading-relaxed text-warn">{children}</div>
 }
 
 export const MANUAL_SECTIONS: ManualSection[] = [

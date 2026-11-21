@@ -289,8 +289,10 @@ function TextBody({
               key={i}
               type="button"
               onClick={() => jumpPage(i)}
-              className={`px-1.5 py-0.5 text-[11px] ${
-                quotePage === i + 1 ? 'bg-warn-bg font-medium text-fg' : 'border border-hairline text-muted hover:bg-fg hover:text-bg'
+              className={`cursor-pointer rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                quotePage === i + 1
+                  ? 'border border-warn-border bg-warn-bg font-semibold text-warn'
+                  : 'border border-hairline bg-bg text-secondary hover:border-accent-border hover:text-accent'
               }`}
             >
               {i + 1}
@@ -763,7 +765,7 @@ function CapturePanel({
   const [over, setOver] = useState(false)
   return (
     <div
-      className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8 text-center ${over ? 'ring-2 ring-inset ring-fg' : ''}`}
+      className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8 text-center ${over ? 'ring-2 ring-inset ring-accent bg-accent-soft/40' : ''}`}
       onDragOver={(e) => {
         e.preventDefault()
         e.stopPropagation()

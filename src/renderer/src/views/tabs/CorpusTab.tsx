@@ -116,7 +116,7 @@ export default function CorpusTab({
       onDragLeave={() => setDropOver(false)}
       onDrop={onDrop}
     >
-      <aside className={`flex w-[280px] shrink-0 flex-col border-r border-hairline bg-bg ${dropOver ? 'ring-2 ring-inset ring-fg' : ''}`}>
+      <aside className={`flex w-[280px] shrink-0 flex-col border-r border-line bg-sidebar ${dropOver ? 'ring-2 ring-inset ring-accent bg-accent-soft/40' : ''}`}>
         <div className="border-b border-hairline p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">Korpus</h2>
@@ -145,7 +145,7 @@ export default function CorpusTab({
           {agentNudge && (
             <button
               type="button"
-              className="mt-2 w-full px-2 py-1.5 text-left text-[11px] text-fg ring-1 ring-line"
+              className="mt-2 w-full cursor-pointer rounded-[8px] border border-accent-border bg-accent-soft px-2.5 py-1.5 text-left text-[11px] font-medium text-accent transition-colors hover:bg-accent hover:text-white"
               onClick={() => {
                 setSelectedId(agentNudge.documentId)
                 if (agentNudge.start != null && agentNudge.end != null && agentNudge.start !== agentNudge.end) {
@@ -172,7 +172,11 @@ export default function CorpusTab({
                     setSelectedId(d.id)
                     setRange(null)
                   }}
-                  className={`w-full px-2.5 py-2 text-left ${selectedId === d.id ? 'bg-fg text-bg' : 'hover:bg-fg hover:text-bg'}`}
+                  className={`w-full cursor-pointer rounded-[9px] border px-2.5 py-2 text-left transition-colors ${
+                    selectedId === d.id
+                      ? 'border-accent-border bg-accent-soft font-semibold text-accent'
+                      : 'border-transparent hover:border-line hover:bg-bg'
+                  }`}
                 >
                   <div className="flex items-start gap-2">
                     <Icon name={d.filename?.toLowerCase().endsWith('.pdf') || d.url.includes('.pdf') ? 'picture_as_pdf' : 'description'} className="mt-0.5 opacity-60" />
