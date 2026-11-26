@@ -70,8 +70,8 @@ const api = {
   removeRelatedResearch: (fromProjectId: string, toProjectId: string, bothWays?: boolean): Promise<{ related: RelatedResearch[]; removed: boolean }> =>
     ipcRenderer.invoke('research:removeRelated', fromProjectId, toProjectId, bothWays),
   listRelatedResearch: (projectId: string): Promise<RelatedResearch[]> => ipcRenderer.invoke('research:listRelated', projectId),
-  writeProjectNotes: (projectId: string, markdown: string): Promise<{ markdown: string }> =>
-    ipcRenderer.invoke('projectNotes:write', projectId, markdown),
+  writeProjectNotes: (projectId: string, markdown: string, subQuestionId?: string | null): Promise<{ markdown: string }> =>
+    ipcRenderer.invoke('projectNotes:write', projectId, markdown, subQuestionId ?? null),
 
   signSource: (sourceId: string, verdict: 'human_signed' | 'rejected', note: string | null): Promise<Source> =>
     ipcRenderer.invoke('sources:sign', sourceId, verdict, note),
@@ -276,6 +276,8 @@ const api = {
     ipcRenderer.invoke('agent:send', projectId, input),
   agentSummarize: (projectId: string): Promise<AgentSendResult> =>
     ipcRenderer.invoke('agent:summarize', projectId),
+  agentAnswer: (id: string, text: string): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('agent:answer', id, text),
   agentCancel: (projectId: string): Promise<boolean> => ipcRenderer.invoke('agent:cancel', projectId),
   agentListSkills: (): Promise<AgentSkillInfo[]> => ipcRenderer.invoke('agent:listSkills'),
   agentSaveSkill: (kind: AgentSkillKind, content: string): Promise<AgentSkillInfo> =>

@@ -19,7 +19,7 @@
     "lit:check": "tsx scripts/lit-check.ts"
   },
   "dependencies": {
-    "@cursor/sdk": "^1.4.2",
+    "@cursor/sdk": "^1.5.2",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "better-sqlite3": "^12.10.1",
     "express": "^4.21.2",

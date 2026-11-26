@@ -146,6 +146,8 @@ export function reduceChatEvents(events: AgentChatEvent[]): ReducedChatItem[] {
       }
       case 'usage':
       case 'follow_doc':
+      case 'question':
+      case 'connection':
         break
       case 'run_end':
         items.push({ kind: 'run_end', status: e.status, error: e.error })

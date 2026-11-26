@@ -143,6 +143,18 @@ export function buildAgentDeskFolders(
   return sortFolders(folders)
 }
 
+/** Teilfrage eines Agent-Desk-Ordners, sobald die Suche einer Lage zugeordnet ist. */
+export function agentDeskLaneId(
+  folder: DeskFolder,
+  state: Pick<ProjectState, 'searchLog' | 'searchReflections'>
+): string | null {
+  const logId = folder.candidate?.search_log_id
+  if (!logId) return null
+  const log = state.searchLog.find((entry) => entry.id === logId)
+  if (!log?.reflection_id) return null
+  return state.searchReflections.find((reflection) => reflection.id === log.reflection_id)?.sub_question_id ?? null
+}
+
 export function findDeskFolder(
   folders: DeskFolder[],
   focus: { sourceId?: string | null; documentId?: string | null }

@@ -107,8 +107,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
             <strong>benanntes Modell</strong> wählen — nicht Auto, sonst feuern Such-Hooks oft nicht.
           </li>
           <li>
-            Projekt anlegen: zuerst <strong>Research</strong> oder <strong>Notebook</strong>. Bei Research Titel,
-            Forschungsfrage, Modus akademisch oder Business. Optional verwandte Research-Projekte anhaken (Hausarbeit in
+            Projekt anlegen: zuerst <strong>Research</strong> oder <strong>Notebook</strong>. Bei Research reicht der{' '}
+            <strong>Titel</strong> plus Modus akademisch oder Business. Die Aufgabenstellung und der Plan entstehen im Chat.
+            Optional verwandte Research-Projekte anhaken (Hausarbeit in
             Teilen). PDFs kannst du sofort in den Korpus legen — unter Plan, über <strong>PDFs reinlegen</strong> oder die
             Büroklammer im Chat.
           </li>
@@ -183,9 +184,10 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         <H>Anlegen</H>
         <P>
           Plus-Button in der Leiste. Zuerst <strong>Research</strong> oder <strong>Notebook</strong>. Titel (mindestens drei
-          Zeichen). Nur Research: Forschungsfrage und Modus <strong>Akademisch</strong> oder{' '}
-          <strong>Business / Marketing</strong>. Der Modus steuert die Erwartung an Zitate und Frame, nicht die Werkzeuge.
-          Optional verwandte Research-Projekte anhaken, wenn eine Arbeit in mehreren Projekten läuft.
+          Zeichen). Nur Research: Modus <strong>Akademisch</strong> oder <strong>Business / Marketing</strong>. Die
+          Forschungsfrage entsteht im Chat aus der Aufgabenstellung, nicht im Anlegen-Dialog. Der Modus steuert die
+          Erwartung an Zitate und Frame, nicht die Werkzeuge. Optional verwandte Research-Projekte anhaken, wenn eine
+          Arbeit in mehreren Projekten läuft.
         </P>
         <H>Kennzahlen in der Liste</H>
         <P>
@@ -282,8 +284,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
             darf dort lesen; was in <em>diesen</em> Bericht soll, kopiert sie hierher. Du übernimmst erneut.
           </li>
           <li>
-            <strong>Arbeitsnotizen</strong> — ein gemeinsames Markdown-Pad (NOTES.md). Die KI hängt Querverweise und
-            Sackgassen an; du liest und kürzt. Kein Beleg — Bericht und BibTeX ignorieren die Datei.
+            <strong>Arbeitsnotizen</strong> — je Teilfrage ein Pad im Untertab des Agent-Desks. Ohne Teilfrage bleibt
+            NOTES.md, auch hier unter Plan. Die KI hängt an, du kürzt. Kein Beleg — Bericht und BibTeX ignorieren die
+            Dateien.
           </li>
         </Ul>
         <H>Was du tust</H>
@@ -364,8 +367,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         </Lead>
         <H>Agent-Desk</H>
         <P>
-          Hier liegt, woran die KI gerade arbeitet: Suchtreffer und gelesene Texte, die noch keine Quelle sind. Du kannst
-          öffnen und mitlesen. Übernehmen gibt es hier nicht — das wäre zu früh.
+          Hier liegt, woran die KI gerade arbeitet: Suchtreffer und gelesene Texte, die noch keine Quelle sind. Jeder
+          Untertab einer Teilfrage hat eigene Notizen; „Alle“ zeigt sie nur zum Lesen, „Ohne Teilfrage“ ist das Pad von
+          Plan. Du kannst öffnen, mitlesen und die Notizen kürzen. Übernehmen gibt es hier nicht — das wäre zu früh.
         </P>
         <H>Human Desk</H>
         <P>
@@ -787,7 +791,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
             in verknüpfte Research-Projekte schauen; Kopie landet pending, Übernehmen nur du.
           </li>
           <li>
-            <Code>read_project_notes</Code> / <Code>append_project_notes</Code> — gemeinsames Pad unter Plan. Kein Beleg.
+            <Code>read_project_notes</Code> / <Code>append_project_notes</Code> — Notizen je Teilfrage, ohne{' '}
+            <Code>sub_question_id</Code> das Pad unter Plan. Kein Beleg.
           </li>
           <li>
             <Code>search_biblio</Code> / <Code>propose_biblio</Code> — DOI bei Crossref nachschlagen (Campus-PDF ohne DOI).

@@ -10,7 +10,7 @@ Zwei Arbeitsweisen, ein Cursor-Abo, eine SQLite-Datei auf deinem Rechner. Die Mo
 
 | Du öffnest ein … | Dann |
 |---|---|
-| **Research-Projekt** | Brief und Blickwinkel klären, gezielt suchen, Offset-/Anker-Zitate, Synthese-Matrix, Sign-off, Live-Sync nach **Penwright** (oder Export nach Easy Writing). Die App **schreibt den Artikel nicht**. |
+| **Research-Projekt** | Titel anlegen, Aufgabenstellung im Chat mit dem Hauptagenten klären, dann je Teilfrage suchen lassen. Offset-/Anker-Zitate, Synthese-Matrix, Sign-off, Live-Sync nach **Penwright** (oder Export nach Easy Writing). Die App **schreibt den Artikel nicht**. |
 | **Notebook-Projekt** | PDFs und YouTube-Links ablegen, im Chat fragen, Antworten als **bearbeitbare Markdown-Notizen** speichern, optional HTML-Folien/Tabellen unter `artifacts/`. |
 
 Deep-Research-Werkzeuge liefern Berichte mit Fußnoten. Was oft fehlt: Nachvollziehbarkeit. Links können stimmen, die **faktische Deckung liegt trotzdem nur bei 39–77 %** — und **fällt um ~42 %**, wenn die Tool-Calls von 2 auf 150 steigen ([arXiv 2605.06635](https://arxiv.org/abs/2605.06635)).
@@ -58,14 +58,19 @@ Easy Writing öffnet denselben Ordner: `research.mdx` ist das Dossier, `index.md
 Alltagsweg: **Cursor-Agent in der App**. Chat links, Beweis rechts. Goose oder Claude Code können per MCP-HTTP an dieselbe Datenbank andocken.
 
 ```
+Projekt anlegen  (Titel und Modus; die Frage kommt im Chat)
 PDFs in den Korpus  (optional, ohne Brief)
 Verwandte Research verknüpfen  (optional, Hausarbeit in Teilen)
         │
         ▼
+Chat mit dem Hauptagenten  (Aufgabenstellung, Umfang, Teilfragen)
 Brief entwerfen → du bestätigst  (Tab Plan)
         │
         ▼
-Teilfragen aus dem Brief
+Teilfragen aus dem Brief  (min_sources aus dem Gespräch, sonst 2)
+        │
+        ▼
+Unteragent teilfrage je Teilfrage  (dasselbe Modell, eigener Kontext)
         │
         ▼
 Suche  (Korpus, verwandte Projekte, Zotero, dann Literaturregister + WebSearch)
@@ -86,7 +91,7 @@ Human Desk: Übernehmen; fehlende DOI als Crossref-Vorschlag extra
 Export  (Markdown · BibTeX und RIS nur übernommen · Zotero · Easy Writing)
 ```
 
-Ohne adoptierten Brief lehnen Suche und Quellenabruf ab. Uploads brauchen keinen Brief. WebSearch **darf entdecken**; was in den Bericht soll, muss als Quelltext in der Datenbank liegen. Berichte und BibTeX zitieren nur Quellen, die du übernommen hast. Die `.bib` schreibt der Server aus Crossref — nicht das Modell.
+Ohne adoptierten Brief lehnen Suche und Quellenabruf ab. Uploads brauchen keinen Brief. Du sprichst nur mit dem Hauptagenten. Die Unteragenten suchen je eine Teilfrage und legen Notizen in deren Untertab auf dem Agent-Desk. WebSearch **darf entdecken**; was in den Bericht soll, muss als Quelltext in der Datenbank liegen. Berichte und BibTeX zitieren nur Quellen, die du übernommen hast. Die `.bib` schreibt der Server aus Crossref — nicht das Modell.
 
 | Mechanismus | Was es bedeutet |
 |---|---|
@@ -99,7 +104,7 @@ Ohne adoptierten Brief lehnen Suche und Quellenabruf ab. Uploads brauchen keinen
 | **Mehrere Teilfragen je Paper** | Ein Grundlagenpaper kann über `sub_question_ids` / `assign_source` mehrere Teilfragen gleichzeitig abdecken (`n:m`), ohne Duplikate zu erzwingen. |
 | **Präzise Bibliografie** | Stabile Citekeys (`vandijk2008discourse`), korrekte Behandlung von Namenspartikeln (`van`, `von`, `van der`), Suffixen (`Jr.`, `III`) und Körperschaften (`{{World Health Organization}}`) in BibTeX und RIS. |
 | **Virtualisierter PDF-Reader** | Rendert große PDFs verzögerungsfrei per Viewport-Virtualisierung inkl. Text-Layer: direkt im PDF markieren legt sofort einen Offset-Beleg an. |
-| **Seed-Korpus & Verwandte Research** | Eigene PDFs ohne Brief ablegen; verwandte Research-Projekte für mehrteilige Arbeiten verknüpfen; Arbeitsnotizen in `NOTES.md`. |
+| **Seed-Korpus, Teilfragen, Notizen** | Eigene PDFs ohne Brief ablegen. Verwandte Research-Projekte für mehrteilige Arbeiten verknüpfen. Notizen je Teilfrage im Untertab des Agent-Desks; ohne Teilfrage in `NOTES.md`. |
 
 ## Wie Notebook funktioniert
 
@@ -141,7 +146,7 @@ flowchart TB
     UI --> DB
 ```
 
-**Stack:** Electron · React 18 · Tailwind CSS v4 · better-sqlite3 (WAL, FTS5) · `@cursor/sdk` · `@modelcontextprotocol/sdk` 1.30 · Zod · Vitest
+**Stack:** Electron 39 · React 18 · Tailwind CSS v4 · better-sqlite3 (WAL, FTS5) · `@cursor/sdk` 1.5.2 · `@modelcontextprotocol/sdk` 1.30 · Zod · Vitest
 
 Die Oberfläche ist Familie zu Easy Writing: weiße Fläche, schwarze Linie, Invert für Auswahl. Farbe nur, wo sie Bedeutung trägt.
 
@@ -194,7 +199,7 @@ stdio (Claude Desktop) als Fallback in den Einstellungen. Alle Clients teilen di
 | `draft_research_brief` / `adopt_research_brief` | Blickwinkel, bevor gesucht wird (Research) |
 | `list_corpus` / `search_documents` / `read_document` | Seed-PDFs, YouTube-Transkripte, abgerufene Texte |
 | `list_related_research` / `read_related_document` / `import_related_source` | In verknüpfte Research-Projekte schauen; Kopie landet pending |
-| `read_project_notes` / `append_project_notes` | Gemeinsames Pad (`NOTES.md` unter Plan). Kein Beleg |
+| `read_project_notes` / `append_project_notes` | Notizen einer Teilfrage (`sub_question_id`, Untertab auf dem Agent-Desk). Ohne id: Pad ohne Teilfrage (`NOTES.md` unter Plan). Kein Beleg |
 | `search_biblio` / `propose_biblio` | DOI bei Crossref nachschlagen; Vorschlag auf den Human Desk. Übernehmen nur du |
 | `fetch_source` / `add_source` / `log_extraction` / `exclude_source` | Quellen & Zweitzitate mit erzwungener Provenienz (Text-Anker oder Offsets), Methodik/$N$ & Retraction-Check |
 | `link_claim_to_source` | Aussagen (Claims) mit Quelle + verifizierter Belegstelle verknüpfen (`supports` / `contrasts`) |

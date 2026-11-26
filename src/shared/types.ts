@@ -844,12 +844,23 @@ export interface ProjectState {
    */
   related_research: RelatedResearch[]
   /**
-   * Inhalt von NOTES.md — Arbeitsnotizen von KI und Mensch.
+   * Inhalt von NOTES.md — Notizen ohne Teilfrage.
    * Kein Beleg; Bericht und BibTeX ignorieren die Datei. Leer im Notebook.
    */
   project_notes: string
+  /**
+   * Notizen je Teilfrage (`notes/<sub_question_id>.md`).
+   * Sichtbar im Untertab dieser Teilfrage auf dem Agent-Desk.
+   */
+  lane_notes: LaneNote[]
   /** Offene und erledigte DOI-Vorschläge. Übernehmen nur in der UI. */
   biblio_suggestions: BiblioSuggestion[]
+}
+
+/** Arbeitsnotiz einer Teilfrage. Kein Beleg. */
+export interface LaneNote {
+  sub_question_id: string
+  markdown: string
 }
 
 /** Verknüpftes Research-Projekt — der Agent darf dort lesen, nicht direkt zitieren. */

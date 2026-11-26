@@ -149,9 +149,13 @@ export function registerIpc(deps: IpcDeps): void {
       throw ipcError(err)
     }
   })
-  ipcMain.handle('projectNotes:write', (_e, projectId: string, markdown: string) => {
+  ipcMain.handle('projectNotes:write', (_e, projectId: string, markdown: string, subQuestionId?: string | null) => {
     try {
-      return writeProjectNotes(repo, { project_id: projectId, markdown }, HUMAN)
+      return writeProjectNotes(
+        repo,
+        { project_id: projectId, markdown, sub_question_id: subQuestionId ?? null },
+        HUMAN
+      )
     } catch (err) {
       throw ipcError(err)
     }
@@ -765,6 +769,7 @@ export function registerIpc(deps: IpcDeps): void {
     agent.send(projectId, { ...input, attached: input.attached ?? [], mentions: input.mentions ?? [] })
   )
   ipcMain.handle('agent:summarize', (_e, projectId: string) => agent.summarize(projectId))
+  ipcMain.handle('agent:answer', (_e, id: string, text: string) => agent.answerQuestion(String(id ?? ''), String(text ?? '')))
   ipcMain.handle('agent:cancel', (_e, projectId: string) => agent.cancel(projectId))
   ipcMain.handle('agent:listSkills', () => agent.listSkills())
   ipcMain.handle('agent:saveSkill', (_e, kind: AgentSkillKind, content: string) => agent.saveSkill(kind, content))

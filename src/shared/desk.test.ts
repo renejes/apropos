@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAgentDeskFolders, buildHumanDeskFolders, deskSurfaceForFocus, findDeskFolder } from './desk'
+import { agentDeskLaneId, buildAgentDeskFolders, buildHumanDeskFolders, deskSurfaceForFocus, findDeskFolder } from './desk'
 import type { FetchedDocument, ProjectState, ScreeningCandidate, Source } from './types'
 
 function source(over: Partial<Source> = {}): Source {
@@ -175,6 +175,20 @@ describe('Agent-Desk', () => {
     expect(folders).toHaveLength(1)
     expect(folders[0]?.id).toBe('document:orphan')
     expect(folders[0]?.pile).toBe('open')
+  })
+
+  it('ordnet einen Treffer der Teilfrage seiner Suchlage zu', () => {
+    const folders = buildAgentDeskFolders(
+      state({
+        screeningCandidates: [candidate({ id: 'c9', doi: '10.9/z', url: 'https://example.org/z', document_id: null, search_log_id: 'log1' })],
+      })
+    )
+    expect(
+      agentDeskLaneId(folders[0]!, {
+        searchLog: [{ id: 'log1', reflection_id: 'ref1' } as ProjectState['searchLog'][number]],
+        searchReflections: [{ id: 'ref1', sub_question_id: 'sq1' } as ProjectState['searchReflections'][number]],
+      })
+    ).toBe('sq1')
   })
 })
 

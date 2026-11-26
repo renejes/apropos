@@ -51,8 +51,14 @@ function workspaceFor(projectId: string): string {
   return registeredWorkspace(projectId) ?? projectWorkspace(projectId)
 }
 
+const SUB_QUESTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function notesFilePath(projectId: string): string {
   return join(workspaceFor(projectId), NOTES_FILE)
+}
+
+export function laneNotesFilePath(projectId: string, subQuestionId: string): string {
+  return join(workspaceFor(projectId), 'notes', `${subQuestionId}.md`)
 }
 
 function readFileOrEmpty(path: string): string {
@@ -75,10 +81,17 @@ function stamp(now = new Date()): string {
 
 export const readNotesSchema = z.object({
   project_id: z.string().min(1),
+  sub_question_id: z.string().min(1).optional().nullable(),
 })
 
 export const appendNotesSchema = z.object({
   project_id: z.string().min(1),
+  sub_question_id: z
+    .string()
+    .min(1)
+    .optional()
+    .nullable()
+    .describe('Teilfrage, deren Untertab die Notiz zeigt. Weglassen = Pad ohne Teilfrage (NOTES.md).'),
   text: z
     .string()
     .min(8)
@@ -88,8 +101,38 @@ export const appendNotesSchema = z.object({
 
 export const writeNotesSchema = z.object({
   project_id: z.string().min(1),
+  sub_question_id: z.string().min(1).optional().nullable(),
   markdown: z.string().max(MAX_NOTES_CHARS),
 })
+
+function laneOf(repo: Repo, projectId: string, subQuestionId: string) {
+  if (!SUB_QUESTION_ID.test(subQuestionId)) {
+    throw new ServiceError(
+      'notes_lane_unknown',
+      `Teilfrage ${subQuestionId} gehört nicht zu diesem Projekt.`,
+      'Nimm eine sub_question_id aus get_project_state. Ohne Teilfrage: sub_question_id weglassen.'
+    )
+  }
+  const sq = repo.getSubQuestion(subQuestionId)
+  if (!sq || sq.project_id !== projectId) {
+    throw new ServiceError(
+      'notes_lane_unknown',
+      `Teilfrage ${subQuestionId} gehört nicht zu diesem Projekt.`,
+      'Nimm eine sub_question_id aus get_project_state. Ohne Teilfrage: sub_question_id weglassen.'
+    )
+  }
+  return sq
+}
+
+function padPath(projectId: string, subQuestionId: string | null): string {
+  return subQuestionId ? laneNotesFilePath(projectId, subQuestionId) : notesFilePath(projectId)
+}
+
+function starterFor(question: string | null): string {
+  if (!question) return NOTES_STARTER
+  const title = question.replace(/\s+/g, ' ').trim().slice(0, 180)
+  return `# ${title}\n\n${NOTES_DISCLAIMER}\n`
+}
 
 /** Für die UI und get_project_state — leere Zeichenkette, wenn nichts liegt oder Notebook. */
 export function loadProjectNotesText(repo: Repo, projectId: string): string {
@@ -102,14 +145,63 @@ export function loadProjectNotesText(repo: Repo, projectId: string): string {
   }
 }
 
-export function readProjectNotes(repo: Repo, rawInput: unknown): { markdown: string; empty: boolean; disclaimer: string } {
+/** Notizen je Teilfrage. Leere Pads fehlen. Notebook liefert nichts. */
+export function loadLaneNotes(repo: Repo, projectId: string): Array<{ sub_question_id: string; markdown: string }> {
+  const project = repo.getProject(projectId)
+  if (!project || project.kind !== 'research') return []
+  const notes = []
+  for (const sq of repo.listSubQuestions(projectId)) {
+    let markdown = ''
+    try {
+      markdown = readFileOrEmpty(laneNotesFilePath(projectId, sq.id))
+    } catch {
+      markdown = ''
+    }
+    if (markdown.trim().length === 0) continue
+    notes.push({ sub_question_id: sq.id, markdown })
+  }
+  return notes
+}
+
+export function readProjectNotes(
+  repo: Repo,
+  rawInput: unknown
+): {
+  markdown: string
+  empty: boolean
+  disclaimer: string
+  sub_question_id: string | null
+  lanes?: Array<{ sub_question_id: string; question: string; markdown: string; empty: boolean }>
+} {
   const input = parseOrThrow(readNotesSchema, rawInput, 'notes_invalid')
   assertResearchNotes(repo, input.project_id)
+  const laneId = input.sub_question_id?.trim() || null
+  if (laneId) {
+    const sq = laneOf(repo, input.project_id, laneId)
+    const markdown = readFileOrEmpty(padPath(input.project_id, sq.id))
+    return {
+      markdown,
+      empty: markdown.trim().length === 0,
+      disclaimer: NOTES_DISCLAIMER,
+      sub_question_id: sq.id,
+    }
+  }
   const markdown = readFileOrEmpty(notesFilePath(input.project_id))
+  const lanes = repo.listSubQuestions(input.project_id).map((sq) => {
+    const text = readFileOrEmpty(laneNotesFilePath(input.project_id, sq.id))
+    return {
+      sub_question_id: sq.id,
+      question: sq.question,
+      markdown: text,
+      empty: text.trim().length === 0,
+    }
+  })
   return {
     markdown,
     empty: markdown.trim().length === 0,
     disclaimer: NOTES_DISCLAIMER,
+    sub_question_id: null,
+    lanes,
   }
 }
 
@@ -120,20 +212,25 @@ export function appendProjectNotes(
 ): { markdown: string; appended: true; chars: number } {
   const input = parseOrThrow(appendNotesSchema, rawInput, 'notes_invalid')
   assertResearchNotes(repo, input.project_id)
-  const path = notesFilePath(input.project_id)
+  const laneId = input.sub_question_id?.trim() || null
+  const lane = laneId ? laneOf(repo, input.project_id, laneId) : null
+  const path = padPath(input.project_id, lane?.id ?? null)
   const current = readFileOrEmpty(path)
-  const body = current.trim().length === 0 ? NOTES_STARTER : current.replace(/\s*$/, '\n')
+  const body = current.trim().length === 0 ? starterFor(lane?.question ?? null) : current.replace(/\s*$/, '\n')
   const entry = `\n## ${stamp()} · ${actorLane(actor)}\n\n${input.text.trim()}\n`
   const next = `${body}${entry}`
   if (next.length > MAX_NOTES_CHARS) {
     throw new ServiceError(
       'notes_too_long',
       `Die Arbeitsnotizen sind zu lang (${next.length} Zeichen, Limit ${MAX_NOTES_CHARS}).`,
-      'Lies read_project_notes, fasse Altes zusammen, und lass den Menschen unter Plan kürzen. Danach denselben Eintrag erneut anhängen.'
+      'Lies read_project_notes für dieselbe Teilfrage, fasse Altes zusammen, und lass den Menschen im Untertab kürzen. Danach denselben Eintrag erneut anhängen.'
     )
   }
   writeNotesFile(path, next)
-  repo.logEvent(input.project_id, actor, 'project_notes.appended', { chars: input.text.trim().length })
+  repo.logEvent(input.project_id, actor, 'project_notes.appended', {
+    chars: input.text.trim().length,
+    sub_question_id: lane?.id ?? null,
+  })
   const markdown = readFileOrEmpty(path)
   return { markdown, appended: true, chars: markdown.length }
 }
@@ -146,9 +243,14 @@ export function writeProjectNotes(
 ): { markdown: string } {
   const input = parseOrThrow(writeNotesSchema, rawInput, 'notes_invalid')
   assertResearchNotes(repo, input.project_id)
-  const path = notesFilePath(input.project_id)
+  const laneId = input.sub_question_id?.trim() || null
+  const lane = laneId ? laneOf(repo, input.project_id, laneId) : null
+  const path = padPath(input.project_id, lane?.id ?? null)
   const markdown = input.markdown
   writeNotesFile(path, markdown)
-  repo.logEvent(input.project_id, actor, 'project_notes.replaced', { chars: markdown.length })
+  repo.logEvent(input.project_id, actor, 'project_notes.replaced', {
+    chars: markdown.length,
+    sub_question_id: lane?.id ?? null,
+  })
   return { markdown: readFileOrEmpty(path) }
 }

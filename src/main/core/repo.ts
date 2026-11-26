@@ -2380,6 +2380,7 @@ export class Repo {
       linked_research: null,
       related_research: [],
       project_notes: '',
+      lane_notes: [],
       biblio_suggestions: this.listBiblioSuggestions(projectId),
     }
   }

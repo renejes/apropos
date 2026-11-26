@@ -639,9 +639,9 @@ function ProjectNotesCard({ state, onReload }: { state: ProjectState; onReload: 
     <Card className="p-4">
       <SectionTitle>Arbeitsnotizen</SectionTitle>
       <p className="mb-3 text-xs leading-relaxed text-muted">
-        Gemeinsames Pad für dich und die KI (NOTES.md). Querverweise, Sackgassen, nächste Vermutung —{' '}
-        <strong>kein Beleg</strong>. Bericht und BibTeX ignorieren diese Datei. Die KI hängt Einträge an; du kannst den
-        ganzen Text hier kürzen.
+        Notizen ohne Teilfrage (NOTES.md). Was zu einer Teilfrage gehört, liegt im Untertab auf dem Agent-Desk.
+        Querverweise, Sackgassen, nächste Vermutung — <strong>kein Beleg</strong>. Bericht und BibTeX ignorieren diese
+        Datei. Die KI hängt Einträge an; du kannst den ganzen Text hier kürzen.
       </p>
       <textarea
         className="field min-h-[10rem] w-full font-sans text-sm leading-relaxed"

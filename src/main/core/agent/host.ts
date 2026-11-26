@@ -1,4 +1,6 @@
 import { copyFileSync, mkdirSync, statSync } from 'fs'
+import { randomUUID } from 'crypto'
+import { applyDraft, createDraftFileSystem } from './draftFs'
 import { extname, join } from 'path'
 import {
   Agent,
@@ -13,6 +15,7 @@ import {
   RateLimitError,
 } from '@cursor/sdk'
 import { disableIncompatibleSdkNatives } from './electron-natives'
+import { researchAgents } from './subagents'
 import type { ModelSelection, SDKAgent, SDKCustomTool, SDKJsonValue, SDKModel, Run, InteractionUpdate } from '@cursor/sdk'
 import { MAX_PDF_BYTES } from '../enforce/pdf'
 import { ToolBridge } from '../engine/tool-bridge'
@@ -143,6 +146,10 @@ export class CursorAgentHost {
   private readonly bound = new Map<string, BoundAgent>()
   private readonly indexes = new Map<string, AgentSessionIndex>()
   private customTools: Record<string, SDKCustomTool> | null = null
+  private questionProject: string | null = null
+  private orchestratorSessionId: string | null = null
+  private drafts = new Map<string, ReturnType<typeof createDraftFileSystem>>()
+  private pendingAnswers = new Map<string, { resolve: (text: string) => void; reject: (err: Error) => void }>()
   private sink: AgentEventSink | null = null
   private modelsCache: SDKModel[] | null = null
 
@@ -190,7 +197,9 @@ export class CursorAgentHost {
       event.type !== 'usage' &&
       event.type !== 'follow_doc' &&
       event.type !== 'assistant_delta' &&
-      event.type !== 'thinking_delta'
+      event.type !== 'thinking_delta' &&
+      event.type !== 'question' &&
+      event.type !== 'connection'
     if (session && persist) {
       session.history.push(event)
       if (
@@ -462,6 +471,7 @@ export class CursorAgentHost {
   }
 
   async cancel(projectId: string): Promise<boolean> {
+    this.rejectPendingAnswers('abgebrochen')
     const session = this.bound.get(projectId)
     if (!session?.run) return false
     if (session.run.supports('cancel')) {
@@ -597,6 +607,8 @@ export class CursorAgentHost {
         ? `${yoloBlock}${preamble}\n\n${followUpPrefix(projectId, attached, mentions)}${trimmed}`
         : `${yoloBlock}${followUpPrefix(projectId, attached, mentions)}${trimmed}`
       session.fresh = false
+      this.questionProject = projectId
+      this.orchestratorSessionId = session.sessionId
 
       const models = this.modelsCache ?? (await Cursor.models.list(this.authOpts()).catch(() => [] as SDKModel[]))
       this.modelsCache = models.length ? models : this.modelsCache
@@ -653,6 +665,7 @@ export class CursorAgentHost {
       const result = await run.wait()
       await streaming.catch(() => {})
       const status = result.status
+      this.commitDraft(projectId, session.cwd, status)
       if (status === 'error') {
         console.error(`[apropos-agent] run failed project=${projectId} agent=${session.agent.agentId} run=${run.id}: ${result.result ?? 'unknown'}`)
       }
@@ -676,6 +689,8 @@ export class CursorAgentHost {
         session.run = null
         saveTranscript(session.cwd, session.sessionId, session.history)
       }
+      this.questionProject = null
+      this.orchestratorSessionId = null
     }
   }
 
@@ -740,6 +755,8 @@ export class CursorAgentHost {
         session.run = null
         saveTranscript(session.cwd, session.sessionId, session.history)
       }
+      this.questionProject = null
+      this.orchestratorSessionId = null
     }
   }
 
@@ -786,6 +803,62 @@ export class CursorAgentHost {
     return session
   }
 
+  private commitDraft(projectId: string, cwd: string, status: string): void {
+    const draft = this.drafts.get(projectId)
+    this.drafts.delete(projectId)
+    if (!draft || status !== 'finished') return
+    const applied = applyDraft(cwd, draft.changes())
+    if (applied > 0) {
+      this.emit(projectId, {
+        type: 'status',
+        text: applied === 1 ? '1 Entwurfsdatei übernommen.' : `${applied} Entwurfsdateien übernommen.`,
+      })
+    }
+  }
+
+  private rejectPendingAnswers(reason: string): void {
+    for (const [id, pending] of this.pendingAnswers) {
+      this.pendingAnswers.delete(id)
+      pending.reject(new Error(reason))
+    }
+  }
+
+  answerQuestion(id: string, text: string): { ok: boolean } {
+    const pending = this.pendingAnswers.get(id)
+    if (!pending) return { ok: false }
+    this.pendingAnswers.delete(id)
+    pending.resolve(text.trim() || '(keine Antwort)')
+    return { ok: true }
+  }
+
+  private askUserTool(): SDKCustomTool {
+    return {
+      description: 'Frage den Menschen, wenn eine Entscheidung nötig ist. Warte auf die Antwort. Nicht raten.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          question: { type: 'string' },
+          options: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['question'],
+      },
+      execute: async (args, ctx) => {
+        if (this.orchestratorSessionId && ctx.sessionId && ctx.sessionId !== this.orchestratorSessionId) {
+          return 'Unteragenten fragen den Menschen nicht. Berichte das Ergebnis an den Hauptagenten.'
+        }
+        const projectId = this.questionProject
+        if (!projectId) return 'Kein offenes Projekt.'
+        const question = typeof args.question === 'string' ? args.question : ''
+        const options = Array.isArray(args.options) ? args.options.filter((item): item is string => typeof item === 'string') : []
+        const id = randomUUID()
+        this.emit(projectId, { type: 'question', id, text: question, options })
+        return await new Promise<string>((resolve, reject) => {
+          this.pendingAnswers.set(id, { resolve, reject })
+        })
+      },
+    }
+  }
+
   private async spawnAgent(
     projectId: string,
     cwd: string,
@@ -796,7 +869,10 @@ export class CursorAgentHost {
     mkdirSync(storeDir, { recursive: true })
     const store = new JsonlLocalAgentStore(storeDir)
     const kind = this.repo.getProject(projectId)?.kind === 'notebook' ? 'notebook' : 'research'
-    const customTools = toolsForKind(await this.ensureBridge(), kind)
+    const customTools = {
+      ...toolsForKind(await this.ensureBridge(), kind),
+      ask_user: this.askUserTool(),
+    }
     const models = this.modelsCache ?? (await Cursor.models.list(this.authOpts()).catch(() => [] as SDKModel[]))
     this.modelsCache = models.length ? models : this.modelsCache
     const model = selectionFrom(this.getSettings(), models)
@@ -806,8 +882,28 @@ export class CursorAgentHost {
       customTools,
       settingSources: ['project' as const],
       autoReview: true,
+      reportedWorkspacePath: '/',
+      subagentInherit: { reportedWorkspacePath: '/' },
+      onConnectionStateChange: (state: { state: 'connected' | 'reconnecting'; attempt?: number }) => {
+        this.emit(projectId, {
+          type: 'connection',
+          state: state.state,
+          attempt: state.state === 'reconnecting' ? state.attempt : undefined,
+        })
+      },
+      fs: () => {
+        const draft = createDraftFileSystem(cwd)
+        this.drafts.set(projectId, draft)
+        return draft.fs
+      },
     }
-    const base = { ...this.authOpts(), model, local, mode: 'agent' as const }
+    const base = {
+      ...this.authOpts(),
+      model,
+      local,
+      mode: 'agent' as const,
+      ...(kind === 'research' ? { agents: researchAgents() } : {}),
+    }
 
     if (resumeId) {
       try {

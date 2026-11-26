@@ -10,6 +10,7 @@ import {
   MAX_APPEND_CHARS,
   NOTES_DISCLAIMER,
   appendProjectNotes,
+  laneNotesFilePath,
   notesFilePath,
   readProjectNotes,
   writeProjectNotes,
@@ -110,6 +111,7 @@ describe('Research-Arbeitsnotizen (NOTES.md)', () => {
       expect((err as ServiceError).code).toBe('notes_not_research')
     }
     expect(loadProjectState(repo, nb.id).project_notes).toBe('')
+    expect(loadProjectState(repo, nb.id).lane_notes).toEqual([])
 
     expect(() =>
       appendProjectNotes(repo, { project_id: project.id, text: 'kurz' }, ACTOR)
@@ -117,6 +119,59 @@ describe('Research-Arbeitsnotizen (NOTES.md)', () => {
 
     expect(() =>
       appendProjectNotes(repo, { project_id: project.id, text: 'x'.repeat(MAX_APPEND_CHARS + 1) }, ACTOR)
+    ).toThrow(ServiceError)
+  })
+
+  it('hängt eine Notiz nur an die Teilfrage und lässt NOTES.md leer', () => {
+    const { project } = setup()
+    const sq = repo.addSubQuestion({
+      project_id: project.id,
+      question: 'Welche Studien messen den Effekt der Maßnahme?',
+      actor: ACTOR,
+    })
+    const other = repo.addSubQuestion({
+      project_id: project.id,
+      question: 'Welche Studien widersprechen dem Effekt der Maßnahme?',
+      actor: ACTOR,
+    })
+    appendProjectNotes(
+      repo,
+      {
+        project_id: project.id,
+        sub_question_id: sq.id,
+        text: 'Nur diese Teilfrage: Effektgröße fehlt im Abstract.',
+      },
+      ACTOR
+    )
+    const lane = readProjectNotes(repo, { project_id: project.id, sub_question_id: sq.id })
+    expect(lane.sub_question_id).toBe(sq.id)
+    expect(lane.markdown).toContain('Effektgröße fehlt im Abstract.')
+    expect(lane.markdown).toContain('Welche Studien messen den Effekt')
+    expect(readFileSync(laneNotesFilePath(project.id, sq.id), 'utf-8')).toContain('Effektgröße fehlt im Abstract.')
+
+    const shared = readProjectNotes(repo, { project_id: project.id })
+    expect(shared.markdown).toBe('')
+    expect(shared.lanes?.find((item) => item.sub_question_id === sq.id)?.empty).toBe(false)
+    expect(shared.lanes?.find((item) => item.sub_question_id === other.id)?.empty).toBe(true)
+
+    const state = loadProjectState(repo, project.id)
+    expect(state.project_notes).toBe('')
+    expect(state.lane_notes.map((note) => note.sub_question_id)).toEqual([sq.id])
+
+    writeProjectNotes(
+      repo,
+      { project_id: project.id, sub_question_id: sq.id, markdown: '# Gekürzt\n\nNur der Rest.\n' },
+      'human:ui'
+    )
+    expect(readProjectNotes(repo, { project_id: project.id, sub_question_id: sq.id }).markdown).toContain('Nur der Rest.')
+    expect(readProjectNotes(repo, { project_id: project.id, sub_question_id: sq.id }).markdown).not.toContain('Effektgröße')
+
+    expect(() =>
+      appendProjectNotes(
+        repo,
+        { project_id: project.id, sub_question_id: 'not-a-lane', text: 'Das darf nirgends landen im Projekt.' },
+        ACTOR
+      )
     ).toThrow(ServiceError)
   })
 })

@@ -31,7 +31,7 @@ const STARTERS = [
   {
     id: 'start',
     label: 'Research starten',
-    text: 'Arbeite den Research-Brief aus, bevor du suchst. Rufe get_research_brief auf. Fehlt ein adoptierter Plan: kläre Lieferform, Adressat, Ziel, Frames, Einschluss/Ausschluss, Teilfragen, Stopp-Regel und Tabus, dann draft_research_brief. Der Plan erscheint rechts unter Plan. Suche nicht, bis ich den Plan bestätigt habe.',
+    text: 'Lies die Aufgabenstellung, die ich als Nächstes schicke. Kläre mit ask_user, was noch fehlt (Umfang, Adressat, was recherchiert wird, Tabus). Schreib dann draft_research_brief. Suche nicht und starte keinen Task, bis ich den Plan im Tab Plan bestätigt habe.',
   },
   {
     id: 'report',
@@ -71,6 +71,9 @@ export default function AgentChat({
   onSaveNote?: (text: string) => void
 }) {
   const { auth, models, settings, saveSettings, loginBrowser } = useCursorAccount()
+  const [pendingQuestion, setPendingQuestion] = useState<{ id: string; text: string; options: string[] } | null>(null)
+  const [answerDraft, setAnswerDraft] = useState('')
+  const [connectionNote, setConnectionNote] = useState<string | null>(null)
   const [events, setEvents] = useState<AgentChatEvent[]>([])
   const [draft, setDraft] = useState('')
   const [pendingFiles, setPendingFiles] = useState<string[]>([])
@@ -148,6 +151,18 @@ export default function AgentChat({
       bumpActivity()
       if (payload.event.type === 'usage') {
         setUsageLine(formatUsageLine(payload.event))
+        return
+      }
+      if (payload.event.type === 'question') {
+        setPendingQuestion({ id: payload.event.id, text: payload.event.text, options: payload.event.options ?? [] })
+        return
+      }
+      if (payload.event.type === 'connection') {
+        setConnectionNote(
+          payload.event.state === 'reconnecting'
+            ? `Verbindung weg. Neuverbinden (${payload.event.attempt ?? 1})…`
+            : null
+        )
         return
       }
       if (payload.event.type === 'follow_doc') {
@@ -537,6 +552,59 @@ export default function AgentChat({
                   ))
                 )}
               </ul>
+            )}
+            {connectionNote && <p className="mb-2 text-xs text-warn">{connectionNote}</p>}
+            {pendingQuestion && (
+              <div className="mb-2 rounded-[10px] border border-accent-border bg-accent-soft px-3 py-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-accent">Der Agent fragt</p>
+                <p className="mt-1 text-sm">{pendingQuestion.text}</p>
+                {pendingQuestion.options.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {pendingQuestion.options.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        className="rounded-[8px] border border-accent-border bg-bg px-2 py-1 text-xs"
+                        onClick={() => {
+                          const id = pendingQuestion.id
+                          setPendingQuestion(null)
+                          void window.api.agentAnswer(id, option)
+                        }}
+                      >
+                        {option}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-2 flex gap-2">
+                  <input
+                    value={answerDraft}
+                    onChange={(e) => setAnswerDraft(e.target.value)}
+                    placeholder="Deine Antwort"
+                    className="field min-w-0 flex-1 text-sm"
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' || !answerDraft.trim()) return
+                      const id = pendingQuestion.id
+                      const text = answerDraft.trim()
+                      setPendingQuestion(null)
+                      setAnswerDraft('')
+                      void window.api.agentAnswer(id, text)
+                    }}
+                  />
+                  <Button
+                    onClick={() => {
+                      if (!answerDraft.trim()) return
+                      const id = pendingQuestion.id
+                      const text = answerDraft.trim()
+                      setPendingQuestion(null)
+                      setAnswerDraft('')
+                      void window.api.agentAnswer(id, text)
+                    }}
+                  >
+                    Antworten
+                  </Button>
+                </div>
+              </div>
             )}
             <textarea
               value={draft}

@@ -87,6 +87,8 @@ export type AgentChatEvent =
   | { type: 'run_end'; status: 'finished' | 'error' | 'cancelled'; error?: string }
   /** Laufendes oder abgeschlossenes Kontext-Zusammenfassen (SDK summary / summarize()). */
   | { type: 'summary'; phase: 'started' | 'completed' | 'error'; fallback?: boolean }
+  | { type: 'question'; id: string; text: string; options?: string[] }
+  | { type: 'connection'; state: 'connected' | 'reconnecting'; attempt?: number }
   /** Korpus-Follow nach fetch/read/ingest — nicht im Chat-Verlauf speichern. */
   | { type: 'follow_doc'; documentId: string; start: number; end: number; capture: boolean }
 

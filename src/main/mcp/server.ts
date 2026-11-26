@@ -350,7 +350,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         '    Inbox-Dateien (Chat-Klammer): list_inbox, ingest_local_file. Visuals: describe_evidence_map, prepare_view, toggle_mark, ask_narrative.',
         '12. VERWANDTE RESEARCH: list_related_research (optional query). Lesen: read_related_document. Was in DIESEN Bericht soll: import_related_source',
         '    (Kopie, pending). Nicht fremde document_id in add_source. Übernehmen nur der Mensch.',
-        '13. ARBEITSNOTIZEN: read_project_notes / append_project_notes (NOTES.md unter Plan). Querverweise und Sackgassen, kein Beleg.',
+        '13. ARBEITSNOTIZEN: read_project_notes / append_project_notes. Mit sub_question_id in den Untertab dieser Teilfrage, ohne sie ins Pad „Ohne Teilfrage“ (NOTES.md, Tab Plan). Kein Beleg.',
         '14. BIBLIOGRAFIE: Quellen ohne DOI (Campus-PDF, graue Literatur): search_biblio, dann propose_biblio mit einer Crossref-DOI',
         '    oder mit Offsets auf die DOI im gespeicherten Text. Erfinde keine DOI und keine Autoren. Die .bib schreibt der Server.',
         '    Metadaten übernimmt nur der Mensch auf dem Human Desk. human_signed setzt du nicht. Signierte Citekeys bleiben.',
@@ -488,7 +488,10 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         if (include.includes('documents')) filtered.documents = state.documents
         if (include.includes('search_reflections')) filtered.searchReflections = state.searchReflections
         if (include.includes('notes')) filtered.notes = state.notes
-        if (include.includes('project_notes')) filtered.project_notes = state.project_notes
+        if (include.includes('project_notes')) {
+          filtered.project_notes = state.project_notes
+          filtered.lane_notes = state.lane_notes
+        }
         if (include.includes('screening')) filtered.screeningCandidates = state.screeningCandidates
         if (include.includes('carriers')) {
           filtered.carriers = state.carriers
@@ -1293,13 +1296,14 @@ export function buildMcpServer(deps: McpDeps): McpServer {
     server,
     'read_project_notes',
     {
-      title: 'Arbeitsnotizen lesen (NOTES.md)',
+      title: 'Arbeitsnotizen lesen',
       description:
-        'Liest die gemeinsamen Arbeitsnotizen dieses Research-Projekts (NOTES.md, Tab Plan). ' +
-        'Kein Beleg — Bericht und BibTeX ignorieren die Datei. Querverweise, Sackgassen, nächste Vermutung. ' +
-        'Neue Einträge: append_project_notes. Ersetzen nur der Mensch unter Plan.',
+        'Liest die Arbeitsnotizen. Mit sub_question_id nur den Untertab dieser Teilfrage. ' +
+        'Ohne sub_question_id das Pad „Ohne Teilfrage“ (NOTES.md, Tab Plan) plus lanes aller Teilfragen. ' +
+        'Kein Beleg — Bericht und BibTeX ignorieren die Dateien. Neue Einträge: append_project_notes. Ersetzen nur der Mensch.',
       inputSchema: {
         project_id: z.string(),
+        sub_question_id: z.string().optional().describe('Teilfrage. Weglassen = Pad ohne Teilfrage plus alle lanes.'),
       },
     },
     async (args) => {
@@ -1315,13 +1319,15 @@ export function buildMcpServer(deps: McpDeps): McpServer {
     server,
     'append_project_notes',
     {
-      title: 'Arbeitsnotiz anhängen (NOTES.md)',
+      title: 'Arbeitsnotiz anhängen',
       description:
-        'Hängt einen Eintrag an NOTES.md (sichtbar unter Plan). Zeitstempel setzt der Server. ' +
-        'Nur Arbeitsgedächtnis: Widersprüche zwischen Quellen, Sackgassen, nächste Vermutung — keine Zitate, kein Bericht. ' +
-        'Lesen: read_project_notes. Der Mensch darf denselben Text unter Plan kürzen.',
+        'Hängt einen Eintrag an. Mit sub_question_id in den Untertab dieser Teilfrage auf dem Agent-Desk. ' +
+        'Ohne sub_question_id ins Pad „Ohne Teilfrage“ (NOTES.md, Tab Plan). Zeitstempel setzt der Server. ' +
+        'Nur Arbeitsgedächtnis: Widersprüche, Sackgassen, nächste Vermutung — keine Zitate, kein Bericht. ' +
+        'Lesen: read_project_notes mit derselben sub_question_id. Der Mensch kürzt denselben Text im Untertab.',
       inputSchema: {
         project_id: z.string(),
+        sub_question_id: z.string().optional().describe('Teilfrage des Untertabs. Weglassen = Pad ohne Teilfrage.'),
         text: z.string().min(8).max(MAX_APPEND_CHARS).describe('Neuer Eintrag, kein Beleg'),
       },
     },
@@ -2365,7 +2371,7 @@ ${
    - Quellen aus dem Netz liest du mit fetch_source (nicht mit WebFetch): Es speichert den Text und gibt ein Fenster mit Zeichenpositionen. PDF auf einer Website: parent_url der Fundstelle. Danach assess_carrier (carrier_id), dann SOFORT add_source mit document_id + quote_start + quote_end sowie der sub_question_id. Der Server schneidet das Zitat selbst heraus. Direkt-PDF ohne Landing: evidence_basis=insufficient, kein erfundenes Impressum.
    - Hochgeladene PDFs/Texte des Menschen sind Seed-Quellen: ZUERST list_corpus und search_documents, dann read_document (nicht WebFetch, nicht file://). Danach SOFORT add_source mit Offsets.
    - Verwandte Research-Projekte (Hausarbeit in Teilen): list_related_research, read_related_document. Was hier zitiert werden soll: import_related_source (Kopie, pending). Nicht fremde document_id in add_source.
-   - Arbeitsnotizen (NOTES.md, sichtbar unter Plan): read_project_notes zu Beginn, append_project_notes für Querverweise und Sackgassen. Kein Beleg, kein Bericht.
+   - Arbeitsnotizen: Unteragent hängt mit sub_question_id an (Untertab dieser Teilfrage). Ohne sub_question_id liegt der Eintrag unter „Ohne Teilfrage“ und im Tab Plan. Kein Beleg, kein Bericht.
    - Quellen ohne DOI (Campus-PDF, Upload, graue Literatur): search_biblio, dann propose_biblio mit einer Crossref-DOI oder mit Offsets auf die DOI im gespeicherten Text. Erfinde keine DOI und keine Autoren. Die .bib schreibt der Server. Metadaten übernimmt nur der Mensch auf dem Human Desk.
    - Chat-Anhänge in der Inbox: list_inbox, dann ingest_local_file, falls sie noch nicht im Korpus liegen.
    - Der Server verweigert weitere fetch_source-Aufrufe, solange abgerufene Quellen undokumentiert sind. Lesen und Dokumentieren bleiben ein Schritt.

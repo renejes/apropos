@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { formatCreatorDisplay } from '../../../../shared/authors'
 import type { DeskFolder, DeskPile, DeskSurface } from '../../../../shared/desk'
-import { buildAgentDeskFolders, buildHumanDeskFolders, findDeskFolder } from '../../../../shared/desk'
+import { buildAgentDeskFolders, buildHumanDeskFolders, agentDeskLaneId, findDeskFolder } from '../../../../shared/desk'
 import { resolveCitedPage } from '../../../../shared/page-offset'
 import {
   PEER_REVIEW_LABELS,
@@ -104,6 +104,99 @@ function authorsLine(authors: string[] | null | undefined): string | null {
   return authors.map((a) => formatCreatorDisplay(a)).join(', ')
 }
 
+function LaneNotes({
+  state,
+  lane,
+  onReload,
+}: {
+  state: ProjectState
+  lane: string
+  onReload: () => void
+}) {
+  const editing = lane !== 'all'
+  const question = state.subQuestions.find((sq) => sq.id === lane)?.question ?? ''
+  const saved = lane === 'none'
+    ? state.project_notes
+    : lane === 'all'
+      ? ''
+      : (state.lane_notes.find((note) => note.sub_question_id === lane)?.markdown ?? '')
+  const [draft, setDraft] = useState(saved)
+  const [dirty, setDirty] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!dirty) setDraft(saved)
+  }, [saved, dirty])
+
+  const save = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await window.api.writeProjectNotes(state.project.id, draft, lane === 'none' ? null : lane)
+      setDirty(false)
+      onReload()
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, ''))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const title = lane === 'all' ? 'Notizen aller Teilfragen' : lane === 'none' ? 'Notizen ohne Teilfrage' : 'Notizen dieser Teilfrage'
+  const filled = state.subQuestions
+    .map((sq) => ({ sq, markdown: state.lane_notes.find((note) => note.sub_question_id === sq.id)?.markdown ?? '' }))
+    .filter((item) => item.markdown.trim().length > 0)
+
+  return (
+    <div className="shrink-0 border-b border-hairline bg-bg px-5 py-3">
+      <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">{title}</div>
+      {lane !== 'all' && question && <p className="mb-2 text-xs text-secondary">{question}</p>}
+      <p className="mb-2 text-[12px] leading-relaxed text-muted">
+        Arbeitsgedächtnis der KI für diesen Untertab. Kein Beleg. Du kannst den Text kürzen.
+      </p>
+      {editing ? (
+        <>
+          <textarea
+            className="field max-h-40 min-h-[6rem] w-full font-sans text-sm leading-relaxed"
+            value={draft}
+            placeholder="Noch keine Notizen."
+            onChange={(e) => {
+              setDraft(e.target.value)
+              setDirty(true)
+            }}
+          />
+          <div className="mt-2 flex items-center gap-2">
+            <Button variant="primary" disabled={busy || !dirty} onClick={() => void save()}>
+              Speichern
+            </Button>
+            {dirty && <span className="text-xs text-muted">ungespeichert</span>}
+          </div>
+          {error && <p className="mt-2 text-xs text-warn">{error}</p>}
+        </>
+      ) : (
+        <div className="max-h-48 space-y-3 overflow-y-auto">
+          {state.project_notes.trim().length > 0 && (
+            <section>
+              <div className="mb-1 text-xs font-medium text-secondary">Ohne Teilfrage</div>
+              <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-fg">{state.project_notes}</pre>
+            </section>
+          )}
+          {filled.map((item) => (
+            <section key={item.sq.id}>
+              <div className="mb-1 text-xs font-medium text-secondary">{item.sq.question}</div>
+              <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-fg">{item.markdown}</pre>
+            </section>
+          ))}
+          {state.project_notes.trim().length === 0 && filled.length === 0 && (
+            <p className="text-sm text-muted">Noch keine Notizen. Im Untertab einer Teilfrage schreibt die KI ihre.</p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function sourceAuthors(source: Source): string | null {
   if (!source.authors_json) return null
   try {
@@ -132,6 +225,7 @@ export default function DeskTab({
     [state, surface]
   )
   const [filter, setFilter] = useState<DeskPile | 'all'>('open')
+  const [lane, setLane] = useState<string>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [range, setRange] = useState<{ start: number; end: number } | null>(null)
   const [zoteroNote, setZoteroNote] = useState<string | null>(null)
@@ -158,11 +252,22 @@ export default function DeskTab({
   }, [folders])
 
   const filters = surface === 'human' ? HUMAN_FILTERS : AGENT_FILTERS
-  const visible = filter === 'all' ? folders : folders.filter((f) => f.pile === filter)
+  const lanes = useMemo(() => {
+    if (surface !== 'agent' || state.subQuestions.length === 0) return []
+    return state.subQuestions.map((sq) => ({
+      id: sq.id,
+      label: sq.question.length > 42 ? `${sq.question.slice(0, 42)}…` : sq.question,
+      count: folders.filter((folder) => agentDeskLaneId(folder, state) === sq.id).length,
+    }))
+  }, [folders, state, surface])
+  const laned = lane === 'all' || surface !== 'agent'
+    ? folders
+    : folders.filter((folder) => (lane === 'none' ? agentDeskLaneId(folder, state) === null : agentDeskLaneId(folder, state) === lane))
+  const visible = filter === 'all' ? laned : laned.filter((f) => f.pile === filter)
   const selected = folders.find((f) => f.id === selectedId) ?? null
   const backLabel = surface === 'human' ? 'Human Desk' : 'Agent-Desk'
 
-  if (folders.length === 0) {
+  if (folders.length === 0 && lanes.length === 0) {
     return surface === 'human' ? (
       <EmptyState
         icon="folder_special"
@@ -215,6 +320,36 @@ export default function DeskTab({
             </button>
           ))}
         </div>
+        {lanes.length > 0 && (
+          <div className="flex max-w-full gap-1 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setLane('all')}
+              className={`shrink-0 cursor-pointer rounded-[8px] px-2.5 py-1 text-xs ${lane === 'all' ? 'bg-accent-soft font-semibold text-accent' : 'text-secondary hover:text-fg'}`}
+            >
+              Alle
+            </button>
+            {lanes.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() => setLane(item.id)}
+                className={`shrink-0 cursor-pointer rounded-[8px] px-2.5 py-1 text-xs ${lane === item.id ? 'bg-accent-soft font-semibold text-accent' : 'text-secondary hover:text-fg'}`}
+              >
+                {item.label}
+                {item.count > 0 ? <span className="ml-1 text-muted">{item.count}</span> : null}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setLane('none')}
+              className={`shrink-0 cursor-pointer rounded-[8px] px-2.5 py-1 text-xs ${lane === 'none' ? 'bg-accent-soft font-semibold text-accent' : 'text-secondary hover:text-fg'}`}
+            >
+              Ohne Teilfrage
+            </button>
+          </div>
+        )}
         {surface === 'human' && state.sources.some((s) => s.review_status === 'human_signed') && (
           <span className="ml-auto flex gap-2">
             <Button
@@ -270,6 +405,7 @@ export default function DeskTab({
           Nur zum Zuschauen, während die KI sucht und liest. Übernehmen passiert auf dem Human Desk.
         </p>
       )}
+      {surface === 'agent' && lanes.length > 0 && <LaneNotes key={lane} state={state} lane={lane} onReload={onReload} />}
       <div className="min-h-0 flex-1 overflow-y-auto bg-desk p-5">
         {visible.length === 0 ? (
           <EmptyState

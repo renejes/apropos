@@ -5,7 +5,6 @@ import type { ProjectKind, ProjectMode, ProjectSummary } from '../../../shared/t
 export default function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [kind, setKind] = useState<ProjectKind | null>(null)
   const [title, setTitle] = useState('')
-  const [question, setQuestion] = useState('')
   const [mode, setMode] = useState<ProjectMode>('academic')
   const [busy, setBusy] = useState(false)
   const [peers, setPeers] = useState<ProjectSummary[]>([])
@@ -17,12 +16,11 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
 
   const create = async () => {
     if (!kind || title.trim().length < 3) return
-    if (kind === 'research' && question.trim().length < 5) return
     setBusy(true)
     try {
       const p = await window.api.createProject({
         title: title.trim(),
-        research_question: kind === 'research' ? question.trim() : '',
+        research_question: '',
         mode: kind === 'research' ? mode : 'academic',
         kind,
       })
@@ -41,8 +39,7 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
     }
   }
 
-  const canCreate =
-    kind !== null && title.trim().length >= 3 && (kind === 'notebook' || question.trim().length >= 5)
+  const canCreate = kind !== null && title.trim().length >= 3
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]" onClick={onClose}>
@@ -98,18 +95,11 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
         {kind === 'research' && (
           <>
             <label htmlFor="np-question" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">
-              Forschungsfrage
+              Modus
             </label>
-            <textarea
-              id="np-question"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              rows={2}
-              placeholder="Welche Frage soll diese Research beantworten?"
-              className="field mb-3 w-full"
-            />
-
-            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Modus</label>
+            <p className="mb-3 text-xs leading-relaxed text-secondary">
+              Die Aufgabenstellung und der Research-Plan entstehen im Chat. Hier reicht der Titel.
+            </p>
             <div className="mb-5 flex gap-1 rounded-[10px] bg-[#e9eaee] p-1">
               {(
                 [

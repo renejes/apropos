@@ -22,10 +22,27 @@ function seedNotebookDirs(dir: string): void {
   mkdirSync(join(dir, 'notes'), { recursive: true })
   mkdirSync(join(dir, 'artifacts'), { recursive: true })
   try {
-    mkdirSync(join(dir, '.cursor'), { recursive: true })
+    mkdirSync(join(dir, '.cursor', 'rules'), { recursive: true })
     writeFileSync(
       join(dir, '.cursor', 'sandbox.json'),
       JSON.stringify({ type: 'workspace', network: { default: 'deny' } }, null, 2),
+      'utf-8'
+    )
+    writeFileSync(
+      join(dir, '.cursor', 'rules', 'apropos-research.mdc'),
+      `---
+description: Vertrag für den Research-Agenten
+alwaysApply: true
+---
+
+Du recherchierst nur über die Research-Werkzeuge.
+
+- Zitate nie abtippen. Offsets oder Anker, keine erfundene DOI, kein \`human_signed\`.
+- Du bist der Hauptagent und sprichst allein mit dem Menschen. Die Suche läuft über den Unteragenten teilfrage, einer je Teilfrage. Er erbt dein Modell. Er ruft ask_user nicht auf.
+- Wenn du eine Entscheidung brauchst, ruf \`ask_user\` auf und warte. Rate nicht.
+- Ohne adoptierten Brief wird nicht gesucht.
+- Dateiwerkzeuge ändern nur den Arbeitsordner, und erst nach einem erfolgreichen Lauf. Die Forschungsdaten liegen in den Werkzeugen, nicht in Dateien.
+`,
       'utf-8'
     )
   } catch {

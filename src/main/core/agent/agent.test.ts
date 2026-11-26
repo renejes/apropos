@@ -9,6 +9,7 @@ import { ServiceError, ingestLocalFile, listProjectInbox, linkClaim, planResearc
 import { adoptMinimalBrief } from '../services/brief'
 import { describeEvidenceMap } from '../services/visual'
 import { mapSdkMessage } from './events'
+import { researchAgents, TEILFRAGE_AGENT } from './subagents'
 import { sessionPreamble, followUpPrefix, mentionContext, notebookPreamble, yoloDirective } from './instructions'
 import { defaultAgentSettings, loadAgentSettings, normalizeParamValues, saveAgentSettings } from './settings'
 import {
@@ -245,6 +246,8 @@ describe('SDK-Event-Mapping und Arbeitsvertrag', () => {
   it('enthält die project_id im ersten Turn', () => {
     const text = sessionPreamble({ projectId: 'proj-42', title: 'T', researchQuestion: 'Warum?' })
     expect(text).toContain('proj-42')
+    expect(text).toContain(TEILFRAGE_AGENT)
+    expect(researchAgents()[TEILFRAGE_AGENT]?.model).toBe('inherit')
     expect(text).toContain('list_related_research')
     expect(text).toContain('append_project_notes')
     expect(text).toContain('search_biblio')

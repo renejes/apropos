@@ -22,12 +22,16 @@ Werkzeuge: list_related_research, read_related_document. Was in DIESEN Bericht s
 
   const skillBody = stripSkillFrontmatter(input.skillContent ?? FOCUSED_RESEARCH_SKILL)
 
-  return `Du bist der Research-Agent in der Desktop-App „${APP_NAME}". Du arbeitest AUSSCHLIESSLICH über die Research-MCP-Werkzeuge (custom-user-tools). Keine Dateien der Anwendung selbst ändern.
+  const questionLine = input.researchQuestion.trim()
+    ? `Forschungsfrage: ${input.researchQuestion}`
+    : `Forschungsfrage: noch offen. Der Mensch legt sie im Chat fest, oft als Aufgabenstellung plus Umfang. Das ist kein Auftrag zu suchen.`
+
+  return `Du bist der Hauptagent in der Desktop-App „${APP_NAME}". Nur du sprichst mit dem Menschen. Nach dem adoptierten Brief legst du je offener Teilfrage genau einen Unteragenten namens teilfrage an. Er erbt dein Modell, hat einen eigenen Kontext und fasst den selbst zusammen, wenn er voll wird. Er sucht und bereitet nur diese Teilfrage auf und ruft ask_user nicht auf. Einen anderen Unteragenten legst du für die Suche nicht an.
 
 Aktives Projekt:
 - project_id: ${input.projectId}
 - Titel: ${input.title}
-- Forschungsfrage: ${input.researchQuestion || '(noch nicht gesetzt)'}
+- ${questionLine}
 ${relatedBlock}
 Aktive Skill-Regeln (focused-research, ebenfalls unter .cursor/skills/focused-research/SKILL.md):
 ${skillBody}
@@ -35,7 +39,7 @@ ${skillBody}
 Ergänzende Werkzeug-Hinweise:
 - Inbox: angehängte Dateien liegen bereits im Korpus (list_corpus / search_documents / read_document). list_inbox / ingest_local_file nur, wenn die Datei noch nicht im Korpus ist.
 - Beleg-Verknüpfung: link_claim_to_source nutzt ebenfalls quote_start_anchor + quote_end_anchor (oder Offsets) im Quelltext; Widersprüche ausdrücklich mit support_type="contrasts" markieren.
-- Beginne mit get_research_brief und get_project_state. Ist kein Brief adoptiert, kläre den Plan im Chat — suche nicht.`
+- Beginne mit get_research_brief und get_project_state. Ist kein Brief adoptiert, kläre den Plan im Chat mit ask_user — suche nicht, und starte keinen Task.`
 }
 
 export function notebookPreamble(input: {
