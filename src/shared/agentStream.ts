@@ -1,6 +1,10 @@
 /**
- * Stream-Helfer für den In-App-Chat. Cursor liefert teils Live-Deltas (`onDelta`),
- * teils finale Blöcke (`run.stream()`).
+ * Stream-Helfer für den In-App-Chat.
+ *
+ * `onDelta` liefert `text-delta`. `run.stream()` macht daraus eine `assistant`-
+ * Nachricht, deren Text nur dieses Stück ist — keine abgeschlossene Antwort.
+ * Das SDK hängt aufeinanderfolgende Deltas an dieselbe Nachricht
+ * (`appendMessageText`) und fängt erst nach Tool oder Denken eine neue an.
  */
 
 import type { AgentChatEvent } from './agent'
@@ -79,43 +83,37 @@ export function reduceChatEvents(events: AgentChatEvent[]): ReducedChatItem[] {
       case 'assistant_delta': {
         if (!e.text) break
         const last = items[items.length - 1]
-        if (last?.kind === 'assistant' && last.streaming) last.text += e.text
-        else items.push({ kind: 'assistant', text: e.text, streaming: true })
+        if (last?.kind === 'assistant') {
+          last.text += e.text
+          last.streaming = true
+        } else items.push({ kind: 'assistant', text: e.text, streaming: true })
         break
       }
       case 'assistant': {
+        if (!e.text) break
         const last = items[items.length - 1]
         if (last?.kind === 'assistant') {
-          if (last.streaming) {
-            last.text = e.text
-            last.streaming = false
-          } else {
-            last.text = mergeStreamText(last.text, e.text)
-          }
-        } else {
-          items.push({ kind: 'assistant', text: e.text, streaming: false })
-        }
+          last.text = mergeStreamText(last.text, e.text)
+          last.streaming = false
+        } else items.push({ kind: 'assistant', text: e.text, streaming: false })
         break
       }
       case 'thinking_delta': {
         if (!e.text) break
         const last = items[items.length - 1]
-        if (last?.kind === 'thinking' && last.streaming) last.text += e.text
-        else items.push({ kind: 'thinking', text: e.text, streaming: true })
+        if (last?.kind === 'thinking') {
+          last.text += e.text
+          last.streaming = true
+        } else items.push({ kind: 'thinking', text: e.text, streaming: true })
         break
       }
       case 'thinking': {
+        if (!e.text) break
         const last = items[items.length - 1]
         if (last?.kind === 'thinking') {
-          if (last.streaming) {
-            last.text = e.text
-            last.streaming = false
-          } else {
-            last.text = mergeStreamText(last.text, e.text)
-          }
-        } else {
-          items.push({ kind: 'thinking', text: e.text, streaming: false })
-        }
+          last.text = mergeStreamText(last.text, e.text)
+          last.streaming = false
+        } else items.push({ kind: 'thinking', text: e.text, streaming: false })
         break
       }
       case 'tool': {
@@ -150,6 +148,9 @@ export function reduceChatEvents(events: AgentChatEvent[]): ReducedChatItem[] {
       case 'connection':
         break
       case 'run_end':
+        for (const item of items) {
+          if ((item.kind === 'assistant' || item.kind === 'thinking') && item.streaming) item.streaming = false
+        }
         items.push({ kind: 'run_end', status: e.status, error: e.error })
         break
       default: {

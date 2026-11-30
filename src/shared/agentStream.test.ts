@@ -73,6 +73,28 @@ describe('groupChatActivity', () => {
     expect(failed).toEqual([{ kind: 'summary', phase: 'error', fallback: undefined }])
   })
 
+  it('hängt Text-Deltas an eine Nachricht, auch wenn der Stream jedes Stück als assistant liefert', () => {
+    const streamed = reduceChatEvents([
+      { type: 'assistant_delta', text: 'Hal' },
+      { type: 'assistant', text: 'Hal' },
+      { type: 'assistant_delta', text: 'lo' },
+      { type: 'assistant', text: 'lo' },
+      { type: 'run_end', status: 'finished' },
+    ])
+    expect(streamed.filter((item) => item.kind === 'assistant')).toEqual([
+      { kind: 'assistant', text: 'Hallo', streaming: false },
+    ])
+  })
+
+  it('fängt nach einem Tool eine neue Antwort an', () => {
+    const streamed = reduceChatEvents([
+      { type: 'assistant_delta', text: 'Zuerst' },
+      { type: 'tool', callId: '1', name: 'search', status: 'completed' },
+      { type: 'assistant_delta', text: 'Danach' },
+    ])
+    expect(streamed.map((item) => item.kind)).toEqual(['assistant', 'tool', 'assistant'])
+  })
+
   it('streamt assistant_delta und finalisiert ohne Duplikate beim finalen assistant-Block', () => {
     const mid = reduceChatEvents([
       { type: 'assistant_delta', text: 'Hallo ' },

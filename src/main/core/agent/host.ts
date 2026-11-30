@@ -613,11 +613,35 @@ export class CursorAgentHost {
       const models = this.modelsCache ?? (await Cursor.models.list(this.authOpts()).catch(() => [] as SDKModel[]))
       this.modelsCache = models.length ? models : this.modelsCache
       const model = selectionFrom(this.getSettings(), models)
+      // `text-delta` is one piece of the open message. The stream turns that
+      // same piece into an `assistant` event. Counting both draws a frame per token.
+      let answer = ''
+      let thought = ''
+      let sawTextDelta = false
+      let sawThinkingDelta = false
+      const flushAnswer = () => {
+        if (!answer) return
+        this.emit(projectId, { type: 'assistant', text: answer })
+        answer = ''
+      }
+      const flushThought = () => {
+        if (!thought) return
+        this.emit(projectId, { type: 'thinking', text: thought })
+        thought = ''
+      }
       const onDelta = ({ update }: { update: InteractionUpdate }) => {
         if (update.type === 'text-delta') {
-          if (update.text) this.emit(projectId, { type: 'assistant_delta', text: update.text })
+          if (!update.text) return
+          sawTextDelta = true
+          flushThought()
+          answer += update.text
+          this.emit(projectId, { type: 'assistant_delta', text: update.text })
         } else if (update.type === 'thinking-delta') {
-          if (update.text) this.emit(projectId, { type: 'thinking_delta', text: update.text })
+          if (!update.text) return
+          sawThinkingDelta = true
+          flushAnswer()
+          thought += update.text
+          this.emit(projectId, { type: 'thinking_delta', text: update.text })
         } else if (update.type === 'summary-started') {
           this.emit(projectId, { type: 'summary', phase: 'started' })
         } else if (update.type === 'summary-completed') {
@@ -656,6 +680,24 @@ export class CursorAgentHost {
             for await (const msg of run.stream()) {
               for (const ev of mapSdkMessage(msg)) {
                 if (ev.type === 'user') continue
+                if (ev.type === 'assistant') {
+                  if (sawTextDelta) continue
+                  flushThought()
+                  answer += ev.text
+                  this.emit(projectId, { type: 'assistant_delta', text: ev.text })
+                  continue
+                }
+                if (ev.type === 'thinking') {
+                  if (sawThinkingDelta) continue
+                  flushAnswer()
+                  thought += ev.text
+                  this.emit(projectId, { type: 'thinking_delta', text: ev.text })
+                  continue
+                }
+                if (ev.type === 'tool') {
+                  flushAnswer()
+                  flushThought()
+                }
                 this.emit(projectId, ev)
               }
             }
@@ -664,6 +706,8 @@ export class CursorAgentHost {
 
       const result = await run.wait()
       await streaming.catch(() => {})
+      flushAnswer()
+      flushThought()
       const status = result.status
       this.commitDraft(projectId, session.cwd, status)
       if (status === 'error') {
