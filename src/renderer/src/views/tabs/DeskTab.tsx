@@ -374,7 +374,7 @@ export default function DeskTab({
                   }
                   const res = await window.api.syncPenwright({ project_id: state.project.id, out_dir: dir })
                   setZoteroNote(
-                    `Penwright synchronisiert (${res.signed_count} Quelle${res.signed_count === 1 ? '' : 'n'}, ${res.with_pdf_count} PDFs verlinkt) → ${res.dir}`
+                    `Penwright synchronisiert (${res.signed_count} Quelle${res.signed_count === 1 ? '' : 'n'}, ${res.with_pdf_count} PDFs in sources/) → ${res.dir}`
                   )
                   onReload()
                 } catch (err) {

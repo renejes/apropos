@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { dirname, join, relative, resolve, sep } from 'path'
 import { z } from 'zod'
 import type { Repo } from '../repo'
@@ -46,6 +46,31 @@ function writeAtomic(filePath: string, content: string): void {
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
   writeFileSync(tmp, content, 'utf-8')
   renameSync(tmp, filePath)
+}
+
+/** Citekey als Dateiname unter sources/. Kein Pfad, keine zweite Endung. */
+function pdfFileName(citekey: string): string | null {
+  const safe = citekey.trim().replace(/[^\w.-]/g, '')
+  if (!safe || safe === '.' || safe === '..' || safe.includes('..')) return null
+  return `${safe}.pdf`
+}
+
+/**
+ * Kopiert die Volltext-PDF in `<projekt>/sources/<citekey>.pdf`.
+ * Liefert den absoluten Pfad der Kopie. Liegt keine PDF, bleibt der Eintrag ohne file-Feld.
+ */
+export function copySignedPdf(projectDir: string, citekey: string, sourcePath: string | null): string | null {
+  if (!sourcePath || !existsSync(sourcePath)) return null
+  const name = pdfFileName(citekey)
+  if (!name) return null
+  const destDir = join(projectDir, 'sources')
+  const dest = join(destDir, name)
+  const srcReal = resolve(sourcePath)
+  const destReal = resolve(dest)
+  if (srcReal === destReal) return dest
+  mkdirSync(destDir, { recursive: true })
+  copyFileSync(srcReal, dest)
+  return dest
 }
 
 function findPenwrightRoot(projectDir: string): string | null {
@@ -170,7 +195,7 @@ export function renderPenwrightDossier(
     `# Research-Dossier · ${state.project.title}`,
     '',
     '> Automatisch aus **apROPos** synchronisiert. Diese Datei wird von Typst **nicht** mitkompiliert — sie dient dir und dem Penwright-Chat-Agenten als geprüfte Belegbasis beim Schreiben.',
-    '> Im Typst-Dokument zitierst du direkt mit `@citekey` oder `@citekey[S. 12]`. Die Quell-PDFs bleiben zentral im apROPos-Korpus und öffnen sich in Penwright per Hover auf das `@citekey`-Badge.',
+    '> Im Typst-Dokument zitierst du direkt mit `@citekey` oder `@citekey[S. 12]`. Die Quell-PDFs liegen in `sources/` dieses Projekts; die Bibliografie verweist auf diese Kopien.',
     '',
     '## Forschungsfrage',
     '',
@@ -351,16 +376,17 @@ export function syncToPenwright(repo: Repo, rawInput: unknown, actor: string): P
   const state = repo.getProjectState(project.id)
   const signed = state.sources.filter((s) => s.review_status === 'human_signed' && s.is_retracted !== 1)
   const pdfBySourceId = new Map<string, string | null>()
-  for (const s of signed) {
-    pdfBySourceId.set(s.id, resolveSourcePdfPath(repo, s))
-  }
 
   const rootFile = findPenwrightRoot(absDir)
   const bibPlan = resolvePenwrightBibPlan(absDir, rootFile)
   const existingBib = existsSync(bibPlan.bibAbs) ? readFileSync(bibPlan.bibAbs, 'utf-8') : ''
 
   const merged = mergeBibliography(existingBib, signed, {
-    resolvePdfPath: (s) => pdfBySourceId.get(s.id) ?? resolveSourcePdfPath(repo, s),
+    placePdf: (source, citekey) => {
+      const copied = copySignedPdf(absDir, citekey, resolveSourcePdfPath(repo, source))
+      pdfBySourceId.set(source.id, copied)
+      return copied
+    },
     refreshMatched: true,
   })
 

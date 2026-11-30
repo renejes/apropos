@@ -18,6 +18,11 @@ export interface BibMergeResult {
 export interface MergeBibliographyOptions {
   /** Löst den lokalen PDF-Pfad zu einer Quelle auf (für das BibTeX-`file`-Feld in Penwright). */
   resolvePdfPath?: (source: Source) => string | null
+  /**
+   * Kopiert oder benennt die PDF unter dem Citekey, der in die `.bib` kommt,
+   * und liefert den Pfad für das `file`-Feld. Hat Vorrang vor `resolvePdfPath`.
+   */
+  placePdf?: (source: Source, citekey: string) => string | null
   /** Wenn true, werden bereits von Apropos stammende Einträge (gleiche DOI/URL/Citekey) mit aktualisierten Titelangaben + file-Feld neu gerendert. */
   refreshMatched?: boolean
 }
@@ -95,20 +100,21 @@ export function mergeBibliography(
   for (const source of sources) {
     const match = existing.find((entry) => sameWork(source, entry))
     const original = source.citekey || `src${source.id.slice(0, 8)}`
-    const pdfPath = opts?.resolvePdfPath ? opts.resolvePdfPath(source) : null
-    if (match) {
-      mapped.push({ ...source, citekey: match.key })
-      if (match.key !== original) remapped.push({ from: original, to: match.key })
-      if (opts?.refreshMatched) {
-        updatedByKey.set(match.key, sourceToBibtex({ ...source, citekey: match.key }, { pdfPath }))
-      }
-      continue
-    }
-    const key = allocateCitekey(taken, original)
-    taken.push(key)
+    const key = match ? match.key : allocateCitekey(taken, original)
+    if (!match) taken.push(key)
     if (key !== original) remapped.push({ from: original, to: key })
     mapped.push({ ...source, citekey: key })
-    appended.push(sourceToBibtex({ ...source, citekey: key }, { pdfPath }))
+    const pdfPath = opts?.placePdf
+      ? opts.placePdf(source, key)
+      : opts?.resolvePdfPath
+        ? opts.resolvePdfPath(source)
+        : null
+    const block = sourceToBibtex({ ...source, citekey: key }, { pdfPath })
+    if (match) {
+      if (opts?.refreshMatched) updatedByKey.set(match.key, block)
+      continue
+    }
+    appended.push(block)
   }
 
   let base = existingBib.trim()

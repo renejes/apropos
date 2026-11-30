@@ -133,7 +133,7 @@ export default function ExportDialog({
         out_dir: targetDir,
       })
       onDone(
-        `Penwright synchronisiert (${res.signed_count} Quelle${res.signed_count === 1 ? '' : 'n'}, ${res.with_pdf_count} mit verlinkter PDF): ${res.dir}`
+        `Penwright synchronisiert (${res.signed_count} Quelle${res.signed_count === 1 ? '' : 'n'}, ${res.with_pdf_count} PDFs in sources/): ${res.dir}`
       )
       onClose()
     } catch (err) {
@@ -217,7 +217,7 @@ export default function ExportDialog({
           <fieldset className="mt-4">
             <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted">Penwright-Projekt</legend>
             <p className="mb-2 text-sm leading-relaxed text-muted">
-              Aktualisiert <code className="font-mono text-xs">references.bib</code> (inkl. verlinkter PDFs ohne Kopie) und{' '}
+              Aktualisiert <code className="font-mono text-xs">references.bib</code> (PDFs als Kopie in <code className="font-mono text-xs">sources/</code>) und{' '}
               <code className="font-mono text-xs">apropos-dossier.md</code>. Jedes weitere „Übernehmen“ synchronisiert automatisch live nach Penwright.
             </p>
             {rememberedPenwright && (

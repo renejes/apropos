@@ -580,7 +580,7 @@ function PenwrightLinkCard({ state, onReload }: { state: ProjectState; onReload:
       <SectionTitle>Penwright-Hausarbeit (ohne Zotero)</SectionTitle>
       <p className="mb-3 text-xs leading-relaxed text-muted">
         Verknüpfe den Projektordner deiner Penwright-Hausarbeit. Übernommene Quellen landen dann automatisch live in{' '}
-        <code className="font-mono">references.bib</code> (inkl. verlinkter Quell-PDFs ohne Kopie) und als Spickzettel in{' '}
+        <code className="font-mono">references.bib</code> (die PDF liegt als Kopie in <code className="font-mono">sources/</code>) und als Spickzettel in{' '}
         <code className="font-mono">apropos-dossier.md</code>.
       </p>
       {linkedDir ? (

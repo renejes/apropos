@@ -1914,9 +1914,10 @@ export function buildMcpServer(deps: McpDeps): McpServer {
       title: 'Mit Penwright-Projekt synchronisieren (ohne Zotero)',
       description:
         'Synchronisiert alle übernommenen Quellen (human_signed) direkt in ein Penwright-Projekt: ' +
-        'mergt references.bib inklusive direktem PDF-Link (file-Feld ohne Dateiduplikat), stellt #bibliography in main.typ sicher ' +
-        'und aktualisiert apropos-dossier.md (übernommene Quellen mit @citekey[S. X], Claims, Zitate und Tabus). ' +
-        'Ist bereits ein penwright_dir am Projekt hinterlegt, ist out_dir optional.',
+        'kopiert jede PDF nach sources/<citekey>.pdf, schreibt das file-Feld der references.bib auf diese Kopie, ' +
+        'stellt #bibliography in main.typ sicher und aktualisiert apropos-dossier.md ' +
+        '(übernommene Quellen mit @citekey[S. X], Claims, Zitate und Tabus). ' +
+        'Eine spätere Übernahme ergänzt die nächste PDF. Ist bereits ein penwright_dir hinterlegt, ist out_dir optional.',
       inputSchema: {
         project_id: z.string(),
         out_dir: z.string().optional().describe('Pfad zum Penwright-Projektordner; optional, wenn schon verknüpft.'),
@@ -1928,7 +1929,7 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         return ok({
           ...result,
           next_action:
-            'Im Penwright-Projekt direkt mit @citekey oder @citekey[S. 12] zitieren. Quell-PDFs bleiben in apROPos verlinkt; apropos-dossier.md enthält die geprüften Aussagen.',
+            'Im Penwright-Projekt direkt mit @citekey oder @citekey[S. 12] zitieren. Die PDFs liegen in sources/ des Projekts; apropos-dossier.md enthält die geprüften Aussagen.',
         })
       } catch (err) {
         return failFrom(err)

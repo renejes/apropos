@@ -14,7 +14,7 @@ import { APROPOS_DOSSIER_FILE, autoSyncLinkedPenwright, syncToPenwright } from '
 
 const QUOTE = 'Mastery experiences are the most influential source of efficacy information.'
 
-describe('Penwright-Integration ohne Zotero (verlinkte PDFs + Dossier)', () => {
+describe('Penwright-Integration ohne Zotero (PDFs im Projekt + Dossier)', () => {
   let db: DB
   let repo: Repo
   let server: Server
@@ -66,7 +66,7 @@ describe('Penwright-Integration ohne Zotero (verlinkte PDFs + Dossier)', () => {
     expect(repo.getProject(p.id)?.penwright_dir).toBe('/tmp/mein-penwright')
   })
 
-  it('speichert per fetch_source geladene PDFs lokal und verlinkt sie in references.bib + apropos-dossier.md ohne Kopie', async () => {
+  it('kopiert übernommene PDFs nach sources/ und verweist in der .bib auf diese Kopie', async () => {
     const project = repo.createProject({
       title: 'Selbstwirksamkeit in Prüfungen',
       research_question: 'Wie beeinflusst Selbstwirksamkeit Prüfungsangst?',
@@ -147,6 +147,7 @@ describe('Penwright-Integration ohne Zotero (verlinkte PDFs + Dossier)', () => {
     expect(beforeSign.signed_count).toBe(0)
     expect(readFileSync(join(pwDir, 'references.bib'), 'utf-8')).toContain('bestehend2020')
     expect(readFileSync(join(pwDir, 'references.bib'), 'utf-8')).not.toContain('bandura1977self')
+    expect(existsSync(join(pwDir, 'sources', 'bandura1977self.pdf'))).toBe(false)
 
     // Sign-off + Claim + Auto-Sync
     repo.signSourceHuman(added.source.id, 'human_signed', 'geprüft', ACTOR)
@@ -167,12 +168,13 @@ describe('Penwright-Integration ohne Zotero (verlinkte PDFs + Dossier)', () => {
     expect(synced!.with_pdf_count).toBe(1)
 
     const bibContent = readFileSync(join(pwDir, 'references.bib'), 'utf-8')
+    const copiedPdf = join(pwDir, 'sources', 'bandura1977self.pdf')
+    const copiedField = copiedPdf.replace(/\\/g, '/').replace(/([;:])/g, '\\$1')
     expect(bibContent).toContain('@book{bestehend2020')
     expect(bibContent).toContain('@article{bandura1977self')
-    expect(bibContent).toContain(`file = {:${storedPdfPath!.replace(/\\/g, '/').replace(/([;:])/g, '\\$1')}:PDF}`)
-
-    // Keine PDF-Duplikate in sources/ kopiert!
-    expect(existsSync(join(pwDir, 'sources', 'bandura1977self.pdf'))).toBe(false)
+    expect(existsSync(copiedPdf)).toBe(true)
+    expect(bibContent).toContain(`file = {:${copiedField}:PDF}`)
+    expect(bibContent).not.toContain(storedPdfPath!.replace(/\\/g, '/'))
 
     // #bibliography wurde sauber in main.typ ergänzt (mit deutschem DGPs-Stil wegen lang: "de")
     const mainTyp = readFileSync(join(pwDir, 'main.typ'), 'utf-8')

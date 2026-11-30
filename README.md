@@ -37,7 +37,7 @@ Hochgeladene PDFs sind **Seed-Quellen** im selben Korpus — sie bleiben im Proj
 Nach der Research geht es so weiter:
 
 1. **Recherchieren, methodisch einordnen und prüfen** — diese Plattform (inkl. Retraction-Guard, Studiendesign/$N$ und Synthese-Matrix)
-2. **Direkt in [Penwright](https://github.com/renejes/penwright) schreiben & setzen (ohne Zotero)** — Penwright-Projektordner einmal unter *Plan* verknüpfen: jedes **„Übernehmen“** auf dem Human Desk aktualisiert automatisch live `references.bib` (inkl. verlinkter Original-PDFs ohne Dateikopie) und `apropos-dossier.md` (Synthese-Matrix, `@citekey[S. 414]`, wörtliche Zitate, Claims und Tabus).
+2. **Direkt in [Penwright](https://github.com/renejes/penwright) schreiben & setzen (ohne Zotero)** — Penwright-Projektordner einmal unter *Plan* verknüpfen: jedes **„Übernehmen“** auf dem Human Desk kopiert die PDF nach `sources/` und aktualisiert `references.bib` (das `file`-Feld zeigt auf diese Kopie) sowie `apropos-dossier.md` (Synthese-Matrix, `@citekey[S. 414]`, wörtliche Zitate, Claims und Tabus). Spätere Übernahmen ergänzen weitere PDFs.
 3. **Alternativen** — Export als Ordnerprojekt für [Easy Writing](https://github.com/renejes/easy-writing) (`research.mdx` + `.bib`) oder optional in eine lokale [Zotero](https://www.zotero.org)-Bibliothek. Den Artikel schreibt diese App nicht.
 
 ```mermaid
@@ -99,7 +99,7 @@ Ohne adoptierten Brief lehnen Suche und Quellenabruf ab. Uploads brauchen keinen
 | **Echte Druckseiten statt PDF-Blatt** | Liest eingebettete PDF-Page-Labels und gleicht Werk-Seitenbereiche (`412–429`) ab. Wo ein Deckblatt die Zählung verschiebt, wird niemals blind `S. 3` ausgegeben, sondern ehrlich `PDF-Blatt 3` markiert. |
 | **Retraction-Guard & Methodik** | Erkennt zurückgezogene Publikationen (Crossref, OpenAlex, Europe PMC) automatisch, sperrt sie für Übernahme, Bericht und `.bib` und erfasst Studiendesign (*Meta-Analyse, RCT, Längsschnitt, Querschnitt …*), Stichprobe $N$ und Peer-Review-Status. |
 | **Synthese-Matrix & Kontroversen** | Der Tab **Synthese** stellt Studien je Teilfrage nach Evidenzstärke gegenüber, summiert Primär-Stichproben ohne Doppelzählung und hebt Widersprüche (`contrasts`) für den Diskussionsteil hervor. |
-| **Penwright-Live-Sync** | Verknüpft ein Research-Projekt direkt mit einem Penwright-Hausarbeitsordner: `references.bib` (mit verlinkten PDFs im `file`-Feld, ohne Kopie in `sources/`) und `apropos-dossier.md` aktualisieren sich bei jedem Sign-off automatisch. |
+| **Penwright-Live-Sync** | Verknüpft ein Research-Projekt mit einem Penwright-Ordner. Übernommene PDFs werden nach `sources/<citekey>.pdf` kopiert, `references.bib` zeigt im `file`-Feld auf diese Kopie, `apropos-dossier.md` wird neu geschrieben. |
 | **Zweisprachige Literatursuche + PubMed** | `search_literature` durchsucht OpenAlex, Crossref, Europe PMC, Semantic Scholar und OpenAIRE (optional **PubMed** via NCBI E-Utilities und **arXiv**), bereitet Queries API-gerecht auf und bündelt auf Wunsch deutsche `query` + englische `query_en` in einer Welle. |
 | **Mehrere Teilfragen je Paper** | Ein Grundlagenpaper kann über `sub_question_ids` / `assign_source` mehrere Teilfragen gleichzeitig abdecken (`n:m`), ohne Duplikate zu erzwingen. |
 | **Präzise Bibliografie** | Stabile Citekeys (`vandijk2008discourse`), korrekte Behandlung von Namenspartikeln (`van`, `von`, `van der`), Suffixen (`Jr.`, `III`) und Körperschaften (`{{World Health Organization}}`) in BibTeX und RIS. |
@@ -210,7 +210,7 @@ stdio (Claude Desktop) als Fallback in den Einstellungen. Alle Clients teilen di
 | `search_literature` | OpenAlex, Crossref, Europe PMC, Semantic Scholar, OpenAIRE (+ optional `pubmed`, `arxiv`, zweisprachig `query` + `query_en`) |
 | `snowball_literature` | Rückwärts und vorwärts an einer übernommenen DOI |
 | `reflect_search` | Lage nach einer Suchwelle |
-| `sync_to_penwright` | Synchronisiert `references.bib` (inkl. PDF-`file`-Links ohne Kopie) + `apropos-dossier.md` ins Penwright-Projekt |
+| `sync_to_penwright` | Kopiert übernommene PDFs nach `sources/` und schreibt `references.bib` plus `apropos-dossier.md` |
 | `export_bibliography` | BibTeX oder RIS nur aus `human_signed` (ohne zurückgezogene Arbeiten) |
 | `export_to_zotero` | Übernommene Quellen in die lokale Bibliothek |
 | `export_easy_writing` / `export_writing_pack` | Easy-Writing-Ordner bzw. Markdown-Schreibpaket |
