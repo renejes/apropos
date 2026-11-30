@@ -883,7 +883,8 @@ export class CursorAgentHost {
       settingSources: ['project' as const],
       autoReview: true,
       reportedWorkspacePath: '/',
-      subagentInherit: { reportedWorkspacePath: '/' },
+      // Task-Kinder teilen den Entwurf, sobald fs gesetzt ist. subagentInherit
+      // daneben lehnt das SDK ab ("local.fs cannot be combined with local.subagentInherit").
       onConnectionStateChange: (state: { state: 'connected' | 'reconnecting'; attempt?: number }) => {
         this.emit(projectId, {
           type: 'connection',
