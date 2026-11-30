@@ -16,7 +16,8 @@
     "abi:node": "npm rebuild better-sqlite3",
     "abi:electron": "electron-rebuild -f -w better-sqlite3",
     "mcp:stdio:dev": "tsx src/main/mcp/stdio-entry.ts",
-    "lit:check": "tsx scripts/lit-check.ts"
+    "lit:check": "tsx scripts/lit-check.ts",
+    "package:mac": "npm run build && electron-builder --mac dmg --arm64"
   },
   "dependencies": {
     "@cursor/sdk": "^1.5.2",
@@ -42,11 +43,43 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^39.8.10",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^3.1.0",
     "tailwindcss": "^4.1.0",
     "tsx": "^4.19.2",
     "typescript": "^5.9.3",
     "vite": "^6.0.0",
     "vitest": "^2.1.8"
+  },
+  "build": {
+    "appId": "online.apropos.app",
+    "productName": "apROPos",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/better-sqlite3/**",
+      "**/node_modules/@cursor/**"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ],
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": false,
+      "identity": "Rene Jesser (3LAHNFWNT3)",
+      "icon": "build/icons/icon.icns"
+    },
+    "dmg": {
+      "title": "apROPos 0.1.0"
+    }
   }
 }
