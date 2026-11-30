@@ -247,7 +247,10 @@ export default function DeskTab({
 
   const counts = useMemo(() => {
     const c = { open: 0, accepted: 0, rejected: 0 }
-    for (const f of folders) c[f.pile] += 1
+    for (const f of folders) {
+      if (f.section === 'likely') continue
+      c[f.pile] += 1
+    }
     return c
   }, [folders])
 
@@ -263,11 +266,12 @@ export default function DeskTab({
   const laned = lane === 'all' || surface !== 'agent'
     ? folders
     : folders.filter((folder) => (lane === 'none' ? agentDeskLaneId(folder, state) === null : agentDeskLaneId(folder, state) === lane))
-  const visible = filter === 'all' ? laned : laned.filter((f) => f.pile === filter)
+  const likely = surface === 'human' ? folders.filter((folder) => folder.section === 'likely') : []
+  const visible = (filter === 'all' ? laned : laned.filter((f) => f.pile === filter)).filter((folder) => folder.section !== 'likely')
   const selected = folders.find((f) => f.id === selectedId) ?? null
   const backLabel = surface === 'human' ? 'Human Desk' : 'Agent-Desk'
 
-  if (folders.length === 0 && lanes.length === 0) {
+  if (visible.length === 0 && likely.length === 0 && lanes.length === 0 && folders.length === 0) {
     return surface === 'human' ? (
       <EmptyState
         icon="folder_special"
@@ -407,6 +411,46 @@ export default function DeskTab({
       )}
       {surface === 'agent' && lanes.length > 0 && <LaneNotes key={lane} state={state} lane={lane} onReload={onReload} />}
       <div className="min-h-0 flex-1 overflow-y-auto bg-desk p-5">
+        {likely.length > 0 && (
+          <section className="mb-6">
+            <h3 className="text-sm font-semibold text-fg">Vermutlich sinnvoll</h3>
+            <p className="mb-3 mt-1 max-w-2xl text-[12px] leading-relaxed text-muted">
+              Oft referenziert, noch ohne Volltext. Such den Text selbst und leg die PDF auf genau dieses Werk. Danach liest die KI und du übernimmst wie jede andere Quelle.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {likely.map((folder) => (
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(folder.id)
+                    setRange(null)
+                  }}
+                  className="cursor-pointer rounded-[12px] border border-hairline bg-bg p-4 text-left shadow-[0_2px_10px_rgba(24,24,27,0.035)] transition-all hover:-translate-y-[1px] hover:border-accent-border hover:shadow-[0_8px_20px_rgba(2,132,199,0.08)]"
+                >
+                  <div className="mb-2 flex items-start justify-between gap-2">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-accent-soft text-accent">
+                      <Icon name="menu_book" className="!text-[17px]" />
+                    </span>
+                    <Badge tone="amber">Volltext fehlt</Badge>
+                  </div>
+                  <div className="text-sm font-medium leading-snug">{folder.title}</div>
+                  <div className="mt-1 truncate text-xs text-muted">
+                    {folder.candidate?.cited_by_count != null
+                      ? `${folder.candidate.cited_by_count.toLocaleString('de-DE')} Zitationen · `
+                      : ''}
+                    {folder.candidate?.doi ? `${folder.candidate.doi} · ` : ''}
+                    {folder.year ? `${folder.year} · ` : ''}
+                    {folder.origin}
+                  </div>
+                  {folder.candidate?.shortlist_note && (
+                    <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-secondary">{folder.candidate.shortlist_note}</p>
+                  )}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {visible.length === 0 ? (
           <EmptyState
             icon="folder"
@@ -544,7 +588,7 @@ function FolderOpen({
           {backLabel}
         </Button>
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{folder.title}</h2>
-        {pileBadge(folder.pile, surface)}
+        {folder.section === 'likely' ? <Badge tone="amber">Volltext fehlt</Badge> : pileBadge(folder.pile, surface)}
       </div>
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[min(380px,42%)] shrink-0 flex-col overflow-y-auto border-r border-hairline p-4">
@@ -665,6 +709,28 @@ function FolderOpen({
                   </ul>
                 </Field>
               )}
+            </>
+          )}
+          {!source && candidate && folder.section === 'likely' && (
+            <>
+              {authorsLine(candidate.authors) && <Field label="Autor:innen">{authorsLine(candidate.authors)}</Field>}
+              <Field label="DOI">
+                {candidate.doi ? (
+                  <a href={`https://doi.org/${candidate.doi}`} target="_blank" rel="noreferrer" className="break-all underline decoration-dotted">
+                    {candidate.doi}
+                  </a>
+                ) : (
+                  <span className="text-muted">keine DOI</span>
+                )}
+              </Field>
+              {candidate.cited_by_count != null && (
+                <Field label="Zitationen">{candidate.cited_by_count.toLocaleString('de-DE')}</Field>
+              )}
+              {candidate.shortlist_note && <Field label="Warum diese Liste">{candidate.shortlist_note}</Field>}
+              {candidate.query && <Field label="Woher die Referenz">{candidate.query}</Field>}
+              <p className="mb-3 text-[12px] leading-relaxed text-muted">
+                Such den Volltext selbst und leg die PDF rechts auf dieses Werk. Danach liest die KI den Text und du übernimmst die Quelle hier.
+              </p>
             </>
           )}
           {!source && candidate?.abstract && <Field label="Abstract">{candidate.abstract}</Field>}

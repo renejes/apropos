@@ -10,6 +10,7 @@ import {
   includeScreeningInProject,
   listScreeningDesk,
   maybeScreeningCandidate,
+  nominateLikelyWorks,
   waitForScreening,
 } from './screening'
 
@@ -311,5 +312,54 @@ describe('Sichtungstisch', () => {
     const row = repo.getScreeningCandidate(id)!
     expect(row.status).toBe('included')
     expect(row.document_id).toBeNull()
+  })
+
+  it('legt nur die gewählten Werke ohne Volltext auf die kurze Liste', () => {
+    repo.upsertScreeningHits(
+      projectId,
+      [
+        hit({ doi: '10.1/a', url: 'https://example.org/a', title: 'Often A', cited_by_count: 40, oa_url: null }),
+        hit({ doi: '10.1/b', url: 'https://example.org/b', title: 'Often B', cited_by_count: 12, oa_url: null }),
+        hit({ doi: '10.1/c', url: 'https://example.org/c', title: 'Open C', oa_url: 'https://example.org/c.pdf' }),
+      ],
+      { query: 'Schneeball 10.9/seed', search_log_id: null, actor: ACTOR }
+    )
+    const rows = repo.listScreeningCandidates(projectId)
+    const a = rows.find((row) => row.doi === '10.1/a')!
+    const b = rows.find((row) => row.doi === '10.1/b')!
+    const c = rows.find((row) => row.doi === '10.1/c')!
+    const placed = nominateLikelyWorks(
+      repo,
+      {
+        project_id: projectId,
+        works: [
+          { candidate_id: a.id, note: '40 Zitationen, Schneeball von 10.9/seed' },
+          { candidate_id: b.id, note: '12 Zitationen, Schneeball von 10.9/seed' },
+        ],
+      },
+      ACTOR
+    )
+    expect(placed.count).toBe(2)
+    expect(repo.listScreeningCandidates(projectId).filter((row) => row.shortlisted).map((row) => row.doi).sort()).toEqual([
+      '10.1/a',
+      '10.1/b',
+    ])
+    const stub = repo.getDocument(placed.works[0]!.document_id)
+    expect(stub?.char_len).toBe(0)
+    expect(stub?.capture_reason).toContain('Volltext fehlt')
+    expect(() =>
+      nominateLikelyWorks(
+        repo,
+        { project_id: projectId, works: [{ candidate_id: c.id, note: 'offener Link, darf nicht auf die Liste' }] },
+        ACTOR
+      )
+    ).toThrow(/offenen Volltext/)
+    expect(repo.listScreeningCandidates(projectId).filter((row) => row.shortlisted)).toHaveLength(2)
+    nominateLikelyWorks(
+      repo,
+      { project_id: projectId, works: [{ candidate_id: b.id, note: '12 Zitationen, nur noch diese' }] },
+      ACTOR
+    )
+    expect(repo.listScreeningCandidates(projectId).filter((row) => row.shortlisted).map((row) => row.id)).toEqual([b.id])
   })
 })

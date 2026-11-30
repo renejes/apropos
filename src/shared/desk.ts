@@ -8,6 +8,8 @@ export type DeskFolder = {
   id: string
   surface: DeskSurface
   pile: DeskPile
+  /** record = normale Akte. likely = kurze Liste „Vermutlich sinnvoll“ auf dem Human Desk. */
+  section: 'record' | 'likely'
   title: string
   origin: string
   year: number | null
@@ -80,12 +82,16 @@ function sortFolders(folders: DeskFolder[]): DeskFolder[] {
   })
 }
 
-/** Desk: nur angelegte Quellen — hier übernimmt oder lehnt der Mensch ab. */
-export function buildHumanDeskFolders(state: Pick<ProjectState, 'sources'>): DeskFolder[] {
+/** Desk: angelegte Quellen, plus die kurze Liste der KI. Der Screening-Stapel bleibt draußen. */
+export function buildHumanDeskFolders(
+  state: Pick<ProjectState, 'sources'> & Partial<Pick<ProjectState, 'screeningCandidates'>>
+): DeskFolder[] {
+  const claimed = claimedBySources(state.sources)
   const folders: DeskFolder[] = state.sources.map((source) => ({
     id: `source:${source.id}`,
     surface: 'human',
     pile: pileFromReview(source.review_status),
+    section: 'record',
     title: source.title,
     origin: source.url,
     year: source.year,
@@ -93,7 +99,22 @@ export function buildHumanDeskFolders(state: Pick<ProjectState, 'sources'>): Des
     candidate: null,
     documentId: source.document_id,
   }))
-  return sortFolders(folders)
+  const likely = (state.screeningCandidates ?? [])
+    .filter((candidate) => candidate.shortlisted && !screeningClaimed(candidate, claimed.docs, claimed.urls, claimed.dois))
+    .sort((a, b) => (b.cited_by_count ?? -1) - (a.cited_by_count ?? -1))
+    .map((candidate): DeskFolder => ({
+      id: `likely:${candidate.id}`,
+      surface: 'human',
+      pile: 'open',
+      section: 'likely',
+      title: candidate.title,
+      origin: candidate.venue || candidate.url,
+      year: candidate.year,
+      source: null,
+      candidate,
+      documentId: candidate.document_id,
+    }))
+  return [...sortFolders(folders), ...likely]
 }
 
 /** Agent-Desk: Suchtreffer und gelesene Texte, noch ohne Quelle — nur zuschauen. */
@@ -109,6 +130,7 @@ export function buildAgentDeskFolders(
       id: `screening:${candidate.id}`,
       surface: 'agent',
       pile: pileFromScreening(candidate.status),
+      section: 'record',
       title: candidate.title,
       origin: candidate.venue || candidate.url,
       year: candidate.year,
@@ -129,6 +151,7 @@ export function buildAgentDeskFolders(
       id: `document:${doc.id}`,
       surface: 'agent',
       pile: 'open',
+      section: 'record',
       title: doc.title || doc.filename || doc.url,
       origin: doc.url,
       year: null,
@@ -173,5 +196,11 @@ export function deskSurfaceForFocus(
 ): DeskSurface {
   if (focus.sourceId && state.sources.some((s) => s.id === focus.sourceId)) return 'human'
   if (focus.documentId && state.sources.some((s) => s.document_id === focus.documentId)) return 'human'
+  if (
+    focus.documentId &&
+    state.screeningCandidates.some((candidate) => candidate.shortlisted && candidate.document_id === focus.documentId)
+  ) {
+    return 'human'
+  }
   return 'agent'
 }

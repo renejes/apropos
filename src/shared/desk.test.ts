@@ -69,6 +69,8 @@ function candidate(over: Partial<ScreeningCandidate> = {}): ScreeningCandidate {
     decided_at: null,
     decided_by: null,
     document_id: 'd1',
+    shortlisted: false,
+    shortlist_note: null,
     parent_url: null,
     created_at: '2026-01-01',
     updated_at: '2026-01-01',
@@ -132,6 +134,33 @@ describe('Human Desk', () => {
       })
     )
     expect(folders.map((f) => f.source?.id)).toEqual(['pend', 'ok', 'rej'])
+  })
+
+  it('legt nur die kurze Liste neben die Quellen, nicht den Screening-Stapel', () => {
+    const folders = buildHumanDeskFolders(
+      state({
+        sources: [source()],
+        screeningCandidates: [
+          candidate({ id: 'pile', doi: '10.9/pile', url: 'https://example.org/pile', document_id: null, shortlisted: false }),
+          candidate({
+            id: 'pick',
+            doi: '10.9/pick',
+            url: 'https://example.org/pick',
+            document_id: 'd-pick',
+            shortlisted: true,
+            shortlist_note: '80 Zitationen, Schneeball von 10.1/a',
+            cited_by_count: 80,
+          }),
+          candidate({ id: 'taken', shortlisted: true, document_id: 'd1' }),
+        ],
+      })
+    )
+    expect(folders.map((folder) => folder.id)).toEqual(['source:s1', 'likely:pick'])
+    expect(folders.find((folder) => folder.id === 'likely:pick')?.section).toBe('likely')
+    expect(deskSurfaceForFocus(state({
+      sources: [],
+      screeningCandidates: [candidate({ id: 'pick', document_id: 'd-pick', shortlisted: true, doi: '10.9/pick', url: 'https://example.org/pick' })],
+    }), { documentId: 'd-pick' })).toBe('human')
   })
 })
 

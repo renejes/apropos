@@ -12,7 +12,7 @@ import type { JournalMode } from '../../shared/types'
 export type DB = Database.Database
 
 /** Exportiert, damit Tests gegen den tatsächlichen Stand prüfen statt gegen eine abgeschriebene Zahl. */
-export const SCHEMA_VERSION = 24 // v24 Retraction-Guard + methodische Studien-Metadaten (study_design, sample_size, peer_reviewed)
+export const SCHEMA_VERSION = 25 // v25 Human-Desk-Shortlist „Vermutlich sinnvoll“ (shortlisted, shortlist_note)
 
 const SCHEMA = /* sql */ `
 CREATE TABLE IF NOT EXISTS projects (
@@ -761,6 +761,9 @@ function migrate(db: DB): void {
       addColumnIfMissing(db, 'sources', 'retraction_note', 'TEXT')
       addColumnIfMissing(db, 'screening_candidates', 'is_retracted', 'INTEGER NOT NULL DEFAULT 0')
       addColumnIfMissing(db, 'screening_candidates', 'retraction_note', 'TEXT')
+      // v25: kurze Liste für den Human Desk. Der Screening-Stapel bleibt auf dem Agent-Desk.
+      addColumnIfMissing(db, 'screening_candidates', 'shortlisted', 'INTEGER NOT NULL DEFAULT 0')
+      addColumnIfMissing(db, 'screening_candidates', 'shortlist_note', 'TEXT')
       // FTS5 mit external content: Wurde der Index je neu angelegt (oder lief er aus dem
       // Tritt), zerstört der erste UPDATE-Trigger die Datei mit "database disk image is
       // malformed", weil er eine nicht indizierte Zeile löschen will. Ein Rebuild nach

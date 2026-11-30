@@ -35,7 +35,7 @@ Zwei Lieferformen im Research-Modus, ein Korpus: Blogs (Frame) und wissenschaftl
 
 | | |
 |---|---|
-| Schema | **v24** (Retraction-Guard + Studienmethodik; v23 Offset-/Anker-Provenienz für Extractions/Claims, `n:m` Quelle↔Teilfragen, PDF-Page-Labels; v22 `penwright_dir` + `external_path`) |
+| Schema | **v25** (Human-Desk „Vermutlich sinnvoll“; v24 Retraction-Guard + Studienmethodik; v23 Offset-/Anker-Provenienz) |
 | Tests | **421** (Vitest, 53 Testdateien) |
 | MCP-SDK | `@modelcontextprotocol/sdk` **1.30** |
 | Agent | `@cursor/sdk` **1.5.2**, Runtime `local` |

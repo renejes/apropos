@@ -1110,6 +1110,35 @@ export class Repo {
     return this.getScreeningCandidate(id)
   }
 
+  /** Ersetzt die kurze Human-Desk-Liste. Alle anderen Karten des Projekts verlieren das Kennzeichen. */
+  replaceHumanShortlist(
+    projectId: string,
+    chosen: Array<{ id: string; note: string; documentId: string }>,
+    actor: string
+  ): void {
+    const ts = nowIso()
+    const clear = this.db.prepare(
+      `UPDATE screening_candidates SET shortlisted = 0, shortlist_note = NULL, updated_at = ? WHERE project_id = ? AND shortlisted = 1`
+    )
+    const mark = this.db.prepare(
+      `UPDATE screening_candidates SET shortlisted = 1, shortlist_note = ?, document_id = ?, updated_at = ? WHERE id = ? AND project_id = ?`
+    )
+    const tx = this.db.transaction(() => {
+      clear.run(ts, projectId)
+      for (const row of chosen) mark.run(row.note, row.documentId, ts, row.id, projectId)
+    })
+    tx()
+    this.logEvent(projectId, actor, 'screening.shortlisted', {
+      candidate_ids: chosen.map((row) => row.id),
+      count: chosen.length,
+    })
+  }
+
+  /** Leerer Volltext wird zum Capture-Auftrag, damit die bestehende PDF-Ablage andockt. */
+  ensureCaptureReason(id: string, reason: string): void {
+    this.db.prepare(`UPDATE documents SET capture_reason = ? WHERE id = ? AND char_len = 0`).run(reason, id)
+  }
+
   linkScreeningDocument(id: string, documentId: string, actor: string): void {
     const existing = this.getScreeningCandidate(id)
     if (!existing) return
@@ -2627,6 +2656,8 @@ interface ScreeningRow {
   decided_by: string | null
   document_id: string | null
   parent_url?: string | null
+  shortlisted?: number | null
+  shortlist_note?: string | null
   created_at: string
   updated_at: string
 }
@@ -2938,6 +2969,8 @@ function mapScreening(row: ScreeningRow): ScreeningCandidate {
     decided_at: row.decided_at,
     decided_by: row.decided_by,
     document_id: row.document_id,
+    shortlisted: row.shortlisted === 1,
+    shortlist_note: row.shortlist_note ?? null,
     parent_url: row.parent_url ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,

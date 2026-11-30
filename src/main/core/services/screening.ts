@@ -1,7 +1,9 @@
+import { createHash } from 'crypto'
+import { z } from 'zod'
 import type { Repo } from '../repo'
 import type { FetchDocumentResult } from './research'
 import { fetchDocument, recordExclusion, ServiceError, FETCH_PICK_HINT } from './research'
-import type { ScreeningCandidate, ScreeningStatus } from '../../../shared/types'
+import type { FetchedDocument, ScreeningCandidate, ScreeningStatus } from '../../../shared/types'
 
 export const screenExcludeSchemaReasonMin = 10
 export const WAIT_SCREENING_DEFAULT_MS = 90_000
@@ -228,4 +230,167 @@ export async function waitForScreening(
     if (decided.length > 0) return finish(all, false, decided)
   }
   return finish(snapshot(), true, [])
+}
+
+export const LIKELY_WORKS_MAX = 10
+
+export const nominateLikelySchema = z.object({
+  project_id: z.string().min(1),
+  works: z
+    .array(
+      z.object({
+        candidate_id: z.string().min(1),
+        note: z.string().trim().min(12).max(400),
+      })
+    )
+    .min(1)
+    .max(LIKELY_WORKS_MAX),
+})
+
+export interface NominatedWork {
+  candidate_id: string
+  title: string
+  doi: string | null
+  cited_by_count: number | null
+  document_id: string
+}
+
+function linkedDocument(repo: Repo, projectId: string, candidate: ScreeningCandidate): FetchedDocument | null {
+  if (candidate.document_id) {
+    const linked = repo.getDocument(candidate.document_id)
+    if (linked && linked.project_id === projectId && linked.status !== 'excluded') return linked
+  }
+  const doiUrl = candidate.doi ? `https://doi.org/${candidate.doi.toLowerCase()}` : null
+  const listed = repo.listDocuments(projectId).find((doc) => {
+    if (doc.status === 'excluded') return false
+    if (doc.url === candidate.url) return true
+    return doiUrl != null && doc.url.toLowerCase() === doiUrl
+  })
+  return listed ? (repo.getDocument(listed.id) ?? null) : null
+}
+
+function ensureCapture(repo: Repo, candidate: ScreeningCandidate, note: string, actor: string): string {
+  const existing = linkedDocument(repo, candidate.project_id, candidate)
+  if (existing) {
+    if (existing.char_len > 0) {
+      throw new ServiceError(
+        'shortlist_has_text',
+        `„${candidate.title}“ hat schon gespeicherten Text.`,
+        'Lies read_document und lege add_source an. Die kurze Liste ist nur für Werke ohne Volltext.'
+      )
+    }
+    repo.ensureCaptureReason(existing.id, `Volltext fehlt. ${note}`)
+    return existing.id
+  }
+  const url = candidate.url || (candidate.doi ? `https://doi.org/${candidate.doi}` : '')
+  const doc = repo.addDocument({
+    project_id: candidate.project_id,
+    url,
+    title: candidate.title,
+    text: '',
+    content_hash: createHash('sha256').update(`capture:${url}`).digest('hex'),
+    purpose: 'Volltext fehlt — der Mensch legt die PDF auf dieses Werk.',
+    actor,
+    origin: 'fetched',
+    capture_reason: `Volltext fehlt. ${note}`,
+  })
+  return doc.id
+}
+
+/**
+ * Die KI setzt die kurze Liste auf dem Human Desk. Der Screening-Stapel bleibt auf dem Agent-Desk.
+ * Jeder Eintrag bekommt einen Capture-Auftrag, an den die bestehende PDF-Ablage andockt.
+ */
+export function nominateLikelyWorks(
+  repo: Repo,
+  raw: unknown,
+  actor: string
+): { count: number; works: NominatedWork[]; hint: string } {
+  const parsed = nominateLikelySchema.safeParse(raw)
+  if (!parsed.success) {
+    throw new ServiceError(
+      'shortlist_invalid',
+      'Eingabe ungültig — ' + parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`).join('; '),
+      `Höchstens ${LIKELY_WORKS_MAX} Werke. Jedes braucht candidate_id und eine Notiz: wie oft zitiert, und woher die Referenz kommt.`
+    )
+  }
+  const { project_id, works } = parsed.data
+  if (new Set(works.map((work) => work.candidate_id)).size !== works.length) {
+    throw new ServiceError(
+      'shortlist_duplicate',
+      'Dieselbe Karte steht zweimal in der Liste.',
+      'Jede candidate_id nur einmal.'
+    )
+  }
+  const sources = repo.listSources(project_id)
+  const sourceDois = new Set(sources.map((source) => source.doi?.toLowerCase()).filter((doi): doi is string => Boolean(doi)))
+  const sourceUrls = new Set(sources.flatMap((source) => [source.url]))
+  const ready: Array<{ candidate: ScreeningCandidate; note: string }> = []
+  for (const work of works) {
+    const candidate = repo.getScreeningCandidate(work.candidate_id)
+    if (!candidate || candidate.project_id !== project_id) {
+      throw new ServiceError(
+        'shortlist_missing',
+        `Karte ${work.candidate_id} liegt nicht in diesem Projekt.`,
+        'Nimm die id aus list_screening.'
+      )
+    }
+    if (candidate.status === 'excluded' || candidate.is_retracted) {
+      throw new ServiceError(
+        'shortlist_closed',
+        `„${candidate.title}“ ist ausgeschlossen oder zurückgezogen.`,
+        'Wähle ein anderes Werk ohne Volltext.'
+      )
+    }
+    const doi = candidate.doi?.toLowerCase()
+    if ((doi && sourceDois.has(doi)) || sourceUrls.has(candidate.url) || (candidate.oa_url && sourceUrls.has(candidate.oa_url))) {
+      throw new ServiceError(
+        'shortlist_already_source',
+        `„${candidate.title}“ ist schon eine Quelle.`,
+        'Auf die kurze Liste kommen nur Werke, die noch keine Akte haben.'
+      )
+    }
+    if (candidate.oa_url) {
+      throw new ServiceError(
+        'shortlist_has_oa',
+        `„${candidate.title}“ hat einen offenen Volltext.`,
+        'Den holst du mit fetch_source. Die kurze Liste ist für Werke ohne oa_url.'
+      )
+    }
+    const existing = linkedDocument(repo, project_id, candidate)
+    if (existing && existing.char_len > 0) {
+      throw new ServiceError(
+        'shortlist_has_text',
+        `„${candidate.title}“ hat schon gespeicherten Text.`,
+        'Lies read_document und lege add_source an.'
+      )
+    }
+    ready.push({ candidate, note: work.note.trim() })
+  }
+  const chosen = ready.map(({ candidate, note }) => ({
+    id: candidate.id,
+    note,
+    documentId: ensureCapture(repo, candidate, note, actor),
+    title: candidate.title,
+    doi: candidate.doi,
+    cited_by_count: candidate.cited_by_count,
+  }))
+  repo.replaceHumanShortlist(
+    project_id,
+    chosen.map((row) => ({ id: row.id, note: row.note, documentId: row.documentId })),
+    actor
+  )
+  return {
+    count: chosen.length,
+    works: chosen.map((row) => ({
+      candidate_id: row.id,
+      title: row.title,
+      doi: row.doi,
+      cited_by_count: row.cited_by_count,
+      document_id: row.documentId,
+    })),
+    hint:
+      'Diese Werke stehen unter „Vermutlich sinnvoll“ auf dem Human Desk. Der Mensch sucht den Volltext selbst und legt die PDF auf genau dieses Werk. ' +
+      'Nicht zitieren und kein add_source, bevor read_document Text hat. Danach add_source mit Offsets. Übernehmen und der Penwright-Sync bleiben beim Menschen.',
+  }
 }

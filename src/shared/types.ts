@@ -543,6 +543,9 @@ export interface ScreeningCandidate {
   decided_at: string | null
   decided_by: string | null
   document_id: string | null
+  /** Von der KI auf den Human Desk gelegt: oft zitiert, noch ohne Volltext. */
+  shortlisted: boolean
+  shortlist_note: string | null
   /** Seite, auf der url/oa_url verlinkt war — oft null bei Register-Treffern. */
   parent_url: string | null
   created_at: string

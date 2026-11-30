@@ -47,7 +47,7 @@ import {
 } from '../core/services/visual'
 import { searchLiterature, snowballLiterature, LITERATURE_BACKENDS } from '../core/services/literature'
 import { exportSignedToZotero, ingestZoteroPdf, searchZotero } from '../core/services/zotero'
-import { includeScreeningInProject, listScreeningDesk, waitForScreening } from '../core/services/screening'
+import { includeScreeningInProject, listScreeningDesk, nominateLikelyWorks, waitForScreening } from '../core/services/screening'
 import { assessCarrier } from '../core/services/carriers'
 import { adoptResearchBrief, draftResearchBrief, getResearchBrief } from '../core/services/brief'
 import { exportBibliography, exportRis, proposeBiblio, searchBiblioForSource } from '../core/services/biblio'
@@ -913,9 +913,44 @@ export function buildMcpServer(deps: McpDeps): McpServer {
             is_open_access: c.is_open_access,
             cited_by_count: c.cited_by_count,
             document_id: c.document_id,
+            shortlisted: c.shortlisted,
+            shortlist_note: c.shortlist_note,
             abstract: c.abstract ? c.abstract.slice(0, 280) : null,
           })),
         })
+      } catch (err) {
+        return failFrom(err)
+      }
+    }
+  )
+
+  defineTool(
+    server,
+    'nominate_likely_works',
+    {
+      title: 'Kurze Liste für den Human Desk',
+      description:
+        'Legt 1–10 Werke ohne Volltext unter „Vermutlich sinnvoll“ auf dem Human Desk und ersetzt die bisherige Liste. ' +
+        'Nur Karten aus list_screening ohne oa_url, ohne gespeicherten Text, nicht zurückgezogen und noch keine Quelle. ' +
+        'Wähle die oft zitierten, nicht den Screening-Stapel. note nennt die Zitationszahl und woher die Referenz kommt (Suchquery oder Ausgangs-DOI des Schneeballs). ' +
+        'Der Server legt den Capture-Auftrag an. Der Mensch sucht den Volltext selbst und lädt die PDF auf genau dieses Werk. ' +
+        'Kein add_source und kein Zitat, bevor read_document Text hat. Danach add_source mit Offsets. Übernehmen bleibt beim Menschen.',
+      inputSchema: {
+        project_id: z.string(),
+        works: z
+          .array(
+            z.object({
+              candidate_id: z.string().describe('id aus list_screening'),
+              note: z.string().describe('Wie oft zitiert, und woher die Referenz kommt. Mindestens 12 Zeichen.'),
+            })
+          )
+          .min(1)
+          .max(10),
+      },
+    },
+    async (args) => {
+      try {
+        return ok(nominateLikelyWorks(repo, args, actor()))
       } catch (err) {
         return failFrom(err)
       }
@@ -2367,6 +2402,7 @@ ${
             }4. WÄHREND DER RECHERCHE — die Kernregel: **Dokumentiere im Moment des Lesens, nie rückwirkend aus dem Gedächtnis.** Arbeite Teilfrage für Teilfrage. Jede Suche nennt ein Ziel aus dem Brief. Treffer, die den Plan nicht treffen: exclude_source, nicht ablegen.
    - Bei wissenschaftlichen Fragen zuerst den eigenen Korpus, dann search_zotero (lokale Bibliothek, PDF mit ingest_zotero_pdf). Danach search_literature (OpenAlex, Crossref, Europe PMC, Semantic Scholar, OpenAIRE parallel; arXiv auf Wunsch): liefert DOI, Autoren, Jahr, Journal und wo vorhanden einen frei zugänglichen Volltext-Link. Abstracts sind keine Quelle. Diese Suchen protokollieren sich selbst — danach KEIN log_search mehr für sie.
    - An einer übernommenen Quelle mit DOI: snowball_literature für Literaturverzeichnis und spätere Zitationen. Das sind Treffer, keine Quellen. Danach reflect_search.
+   - Werke ohne oa_url, die oft zitiert werden: höchstens 10 mit nominate_likely_works auf den Human Desk („Vermutlich sinnvoll“), nicht den ganzen Stapel. note = Zitationszahl und Herkunft. Der Mensch lädt die PDF auf genau dieses Werk. Erst wenn read_document Text hat: add_source. Davor nicht zitieren.
    - Nach JEDER Suchwelle (search_zotero, search_literature, snowball_literature, search_documents, WebSearch) ZUERST reflect_search, BEVOR du erneut suchst: covered, underrepresented (vs Brief/Ziel, keine Stückzahl), next_action search|read|enough. Die nächste Query kommt aus dieser Lage. Lesen (read_document) ist dazwischen erlaubt — aber nicht alle Treffer abarbeiten. Hole wenige passende mit fetch_source, assess_carrier, add_source — Ordner auf den Arbeitstisch. Nicht wait_for_screening.
    - WebSearch darf danach AUCH für Wissenschaft entdecken (Instituts-PDFs, deutschsprachige Fassungen, sehr neue Preprints, die Register schlecht indexieren). Graue Literatur/News/Behörden ebenfalls WebSearch. Das Suchprotokoll kommt vom Hook. Was in den Bericht soll: fetch_source, nicht WebFetch. Snippets sind keine Quelle.
    - Quellen aus dem Netz liest du mit fetch_source (nicht mit WebFetch): Es speichert den Text und gibt ein Fenster mit Zeichenpositionen. PDF auf einer Website: parent_url der Fundstelle. Danach assess_carrier (carrier_id), dann SOFORT add_source mit document_id + quote_start + quote_end sowie der sub_question_id. Der Server schneidet das Zitat selbst heraus. Direkt-PDF ohne Landing: evidence_basis=insufficient, kein erfundenes Impressum.

@@ -56,7 +56,7 @@ export default function ProjectView({
     }).length
     return {
       agentOpen: buildAgentDeskFolders(state).filter((f) => f.pile === 'open').length,
-      humanOpen: buildHumanDeskFolders(state).filter((f) => f.pile === 'open').length,
+      humanOpen: buildHumanDeskFolders(state).filter((f) => f.section !== 'likely' && f.pile === 'open').length,
       carriersOpen,
     }
   }, [state])
