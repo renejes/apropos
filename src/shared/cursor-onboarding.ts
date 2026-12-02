@@ -51,7 +51,7 @@ Einstieg: Werkzeug \`start_transparent_research\` (nicht den MCP-Prompt). Danach
 3. Genutzt → \`fetch_source\` oder \`read_document\` → \`assess_carrier\` (observed / interpretation / uncertainty zur Domain) → sofort \`add_source\` inkl. \`sub_question_id\`. Verworfen → \`exclude_source\`. **Übernehmen** setzt nur der Mensch auf dem Arbeitstisch.
 4. \`quote_verified: false\` korrigieren, nie ignorieren. Weitere Fakten: \`log_extraction\`.
 5. Runde: \`next_round\`. \`should_continue\` entscheidet, nicht deine Einschätzung. Arbeitsliste: \`get_coverage_gaps\` (Zählung, kein Suchauftrag).
-6. Synthese je Quelle: \`set_source_synthesis\`, sobald der Volltext da ist. Ohne PDF oder Text keine Synthese. Der Bericht entsteht aus diesen Zusammenfassungen und Zitaten. \`add_report_version\` nur aus \`human_signed\`. Unsignierte Zitate lehnt der Server ab. Lücken quittieren nur mit \`acknowledge_gaps\`.
+6. Synthese je Quelle: \`set_source_synthesis\`, sobald der Volltext da ist. Ohne PDF oder Text keine Synthese. Zusammenfassung und Zitate stehen im Dossier. \`add_report_version\` nur aus \`human_signed\`. Unsignierte Zitate lehnt der Server ab. Lücken quittieren nur mit \`acknowledge_gaps\`.
 7. Abschluss: \`re_verify\`. Verify in einer **neuen** Agent-Session (\`start_verify_session\`). Sign-off nur in der App.
 
 ## Nie

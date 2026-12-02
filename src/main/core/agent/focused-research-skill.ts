@@ -25,7 +25,7 @@ Du maximierst nicht die Trefferzahl. Du findest **passende** Belege für EINEN g
 
 ## Bericht
 
-Für jede Quelle mit Volltext \`set_source_synthesis\`: Zusammenfassung zur Forschungsfrage und 1–6 Zitate als Anker im gespeicherten Text. Der Server setzt die Seite. Ohne Volltext (Hochschulbibliothek, Capture, „Vermutlich sinnvoll“) erst, nachdem der Mensch PDF oder Text nachgelegt hat. Bericht und Dossier baut der Server daraus und synchronisiert sie, sobald ein Penwright-Projekt verknüpft ist. \`add_report_version\` nur auf Wunsch, nur aus \`human_signed\`, nur mit Zitaten aus diesen Synthesen. Es gibt keinen Tab Synthese und keinen Tab Karte.
+Für jede Quelle mit Volltext \`set_source_synthesis\`: Zusammenfassung zur Forschungsfrage und 1–6 Zitate als Anker im gespeicherten Text. Der Server setzt die Seite. Ohne Volltext (Hochschulbibliothek, Capture, „Vermutlich sinnvoll“) erst, nachdem der Mensch PDF oder Text nachgelegt hat. Diese Zusammenfassung und die Zitate schreibt der Server ins Dossier und synchronisiert es, sobald ein Penwright-Projekt verknüpft ist. Eine eigene Berichtsdatei gibt es nicht. \`add_report_version\` nur auf Wunsch, nur aus \`human_signed\`, nur mit Zitaten aus diesen Synthesen. Es gibt keinen Tab Synthese und keinen Tab Karte.
 
 ## Stopp
 

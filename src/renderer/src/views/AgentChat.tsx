@@ -36,7 +36,7 @@ const STARTERS = [
   {
     id: 'report',
     label: 'Bericht erstellen',
-    text: 'Lege für jede übernommene Quelle mit Volltext set_source_synthesis an: Zusammenfassung zur Forschungsfrage und Zitate nur als Anker im gespeicherten Text. Ohne Volltext keine Synthese. Der Bericht entsteht aus diesen Zusammenfassungen und Zitaten. add_report_version nur aus human_signed und nur mit diesen Zitaten. Offene Ordner nicht zitieren.',
+    text: 'Lege für jede übernommene Quelle mit Volltext set_source_synthesis an: Zusammenfassung zur Forschungsfrage und Zitate nur als Anker im gespeicherten Text. Ohne Volltext keine Synthese. Die Zusammenfassung und die Zitate stehen im Dossier. add_report_version nur aus human_signed und nur mit diesen Zitaten. Offene Ordner nicht zitieren.',
   },
 ] as const
 

@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openDb, type DB } from '../db'
 import { Repo } from '../repo'
-import { APROPOS_DOSSIER_FILE, APROPOS_REPORT_FILE, syncToPenwright } from '../export/penwright'
+import { APROPOS_DOSSIER_FILE, syncToPenwright } from '../export/penwright'
 import { ServiceError } from './research'
 import { setSourceSynthesis } from './source-synthesis'
 
@@ -71,7 +71,7 @@ describe('Synthese je Quelle', () => {
     ).toThrow(ServiceError)
   })
 
-  it('schneidet Zitate aus dem Volltext, setzt die Seite und schreibt Bericht plus Dossier', () => {
+  it('schneidet Zitate aus dem Volltext, setzt die Seite und schreibt sie ins Dossier', () => {
     const doc = repo.addDocument({
       project_id: projectId,
       url: 'https://example.edu/paper.pdf',
@@ -106,11 +106,11 @@ describe('Synthese je Quelle', () => {
     syncToPenwright(repo, { project_id: projectId, out_dir: pw }, ACTOR)
 
     const dossier = readFileSync(join(pw, APROPOS_DOSSIER_FILE), 'utf-8')
-    const report = readFileSync(join(pw, APROPOS_REPORT_FILE), 'utf-8')
+    expect(existsSync(join(pw, 'apropos-bericht.md'))).toBe(false)
+    expect(dossier).not.toContain('apropos-bericht.md')
     expect(dossier).toContain('**Zusammenfassung:**')
     expect(dossier).toContain('@bandura1977self[S. 191]')
     expect(dossier).toContain('Bewältigungserfahrungen')
-    expect(report).toContain('@bandura1977self[S. 191]')
-    expect(report).toContain('stärkste belegte Weg')
+    expect(dossier).toContain('stärkste belegte Weg')
   })
 })

@@ -130,7 +130,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
           <li>
             Rechts prüfen: <strong>Human Desk</strong> — Ordner öffnen, Citekey und Typ sehen, <strong>Übernehmen</strong>{' '}
             oder Ablehnen. Fehlt eine DOI, kann die KI einen Vorschlag legen — Metadaten übernimmst du in der Akte. Der{' '}
-            <strong>AI Desk</strong> listet gefundene Quellen. Die Synthese sitzt je Quelle auf dem Human Desk. Der Bericht entsteht daraus.
+            <strong>AI Desk</strong> listet gefundene Quellen. Die Synthese sitzt je Quelle auf dem Human Desk und geht ins Dossier.
           </li>
           <li>
             Über <strong>Export</strong> nach Easy Writing schreiben. Artikel dort schreiben, Dossier beim Export in Easy
