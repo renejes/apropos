@@ -7,10 +7,9 @@ import NotebookView from './NotebookView'
 import DeskTab, { type DeskFocus } from './tabs/DeskTab'
 import PlanTab from './tabs/PlanTab'
 import CarriersTab from './tabs/CarriersTab'
-import ReportsTab from './tabs/ReportsTab'
 import ExportDialog from './ExportDialog'
 
-type PaneId = 'plan' | 'agent' | 'desk' | 'carriers' | 'report'
+type PaneId = 'plan' | 'agent' | 'desk' | 'carriers'
 
 export default function ProjectView({
   projectId,
@@ -254,20 +253,10 @@ export default function ProjectView({
               Träger
               {deskCounts.carriersOpen > 0 && <Badge tone="amber">{deskCounts.carriersOpen}</Badge>}
             </button>
-            <button
-              type="button"
-              onClick={() => setPane('report')}
-              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
-                pane === 'report' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
-              }`}
-            >
-              Bericht
-              {state.reportVersions.length > 0 && <Badge tone="slate">{state.reportVersions.length}</Badge>}
-            </button>
           </nav>
           <div
             className={`min-h-0 flex-1 ${
-              pane === 'report' || pane === 'carriers' ? 'overflow-y-auto p-6' : 'overflow-hidden bg-bg'
+              pane === 'carriers' ? 'overflow-y-auto p-6' : 'overflow-hidden bg-bg'
             }`}
           >
             {pane === 'plan' && (
@@ -300,7 +289,6 @@ export default function ProjectView({
               />
             )}
             {pane === 'carriers' && <CarriersTab state={state} onReload={reload} />}
-            {pane === 'report' && <ReportsTab state={state} onReload={reload} />}
           </div>
         </div>
         )}

@@ -166,7 +166,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
           </li>
           <li>
             <strong>Rechts (nur Research):</strong> Plan, AI Desk (Liste der gefundenen Quellen), Human Desk
-            (Übernehmen und Synthese je Quelle), Träger und Bericht. Oben blendest du Seitenleiste, Chat und Desk aus.
+            (Übernehmen und Synthese je Quelle) und Träger. Oben blendest du Seitenleiste, Chat und Desk aus.
             Übernehmen setzt nur du, und nur auf dem Human Desk.
           </li>
           <li>
@@ -363,8 +363,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     body: (
       <>
         <Lead>
-          Rechts: <strong>AI Desk</strong> (Liste), <strong>Human Desk</strong> (prüfen, Synthese, übernehmen) und{' '}
-          <strong>Bericht</strong>. Abstracts allein sind keine Quelle. Seitenleiste, Chat und Desk blendest du oben aus.
+          Rechts: <strong>AI Desk</strong> (Liste) und <strong>Human Desk</strong> (prüfen, Synthese, übernehmen).
+          Abstracts allein sind keine Quelle. Seitenleiste, Chat und Desk blendest du oben aus.
         </Lead>
         <H>AI Desk</H>
         <P>
@@ -401,10 +401,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
           Fünf. Der Arbeitsbuffer begrenzt nur, wie viele Volltexte gleichzeitig ungelesen sein dürfen. Kein Werkzeug setzt
           Übernehmen.
         </P>
-        <H>Bericht</H>
         <P>
-          Im Chat: „Bericht erstellen“. Nur Ordner mit Übernehmen dürfen zitiert werden. Offene Ordner
-          nennt der Agent und legt keinen Bericht an.
+          Einen Tab Bericht gibt es nicht. Zusammenfassung und Zitate mit Seite stehen in der Akte und, nach dem
+          Übernehmen, in <Code>apropos-dossier.md</Code>.
         </P>
       </>
     ),
@@ -545,18 +544,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     body: (
       <>
         <P>
-          Unveränderliche Versionen mit Snapshot-Hash. Nichts wird überschrieben: jede Bearbeitung ist eine neue Version,
-          mit optionaler Änderungsnotiz und Verweis auf die Elternversion.
+          Den Tab Bericht gibt es nicht. Je übernommener Quelle stehen Zusammenfassung und die wichtigen Zitate mit Seite
+          auf dem Human Desk und in <Code>apropos-dossier.md</Code>.
         </P>
-        <P>
-          Du kannst von einer Version aus überarbeiten oder einen Bericht von Hand beginnen. Die KI darf{' '}
-          <Code>add_report_version</Code> nur mit übernommenen Ordnern (<Code>human_signed</Code>) und wenn blockierende
-          Coverage-Lücken geschlossen oder begründet quittiert sind.
-        </P>
-        <Note>
-          Der Artikel, den du veröffentlichst, entsteht nicht hier. Berichte in dieser App sind Synthese der Research-Sicht
-          — Input für das Dossier, nicht das Layout.
-        </Note>
       </>
     ),
   },
