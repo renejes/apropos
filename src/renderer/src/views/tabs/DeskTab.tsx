@@ -18,6 +18,7 @@ import {
   type StudyDesign,
 } from '../../../../shared/types'
 import { documentHasFullText, synthesisForSource } from '../../../../shared/source-synthesis'
+import { boundarySubtypeLabel } from '../../../../shared/literature-boundary'
 import { Badge, Button, EmptyState, Icon, quoteBadge, statusBadge } from '../../components/ui'
 import DocumentReader from '../DocumentReader'
 
@@ -394,6 +395,7 @@ export default function DeskTab({
                     )}
                     {pendingBiblio(state, folder.source?.id) && <Badge tone="sky">DOI-Vorschlag</Badge>}
                     {folder.source && synthesisForSource(state, folder.source.id) && <Badge tone="emerald">Synthese</Badge>}
+                    {(folder.source?.boundary_slots?.length ?? 0) > 0 && <Badge tone="amber">Gegenperspektive</Badge>}
                     {folder.source &&
                       !documentHasFullText(
                         folder.source.document_id
@@ -595,6 +597,11 @@ function FolderOpen({
               <Field label="Warum relevant">{source.reason}</Field>
               <Field label="Einschätzung">{source.extraction}</Field>
               <Field label="Beitrag">{source.contribution}</Field>
+              {source.boundary_slots?.map((slot) => (
+                <Field key={slot.sub_question_id} label="Gegenperspektive">
+                  {boundarySubtypeLabel(slot.boundary_subtype)}. {slot.nuance_summary}
+                </Field>
+              ))}
               {!watchOnly && <SynthesisBlock source={source} state={state} />}
               {carrier && (
                 <Field label="Träger">

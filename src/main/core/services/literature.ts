@@ -3,6 +3,7 @@ import type { Repo } from '../repo'
 import { extractDoi } from '../enforce/fetchers'
 import { detectCrossrefRetraction, detectTitleRetraction } from './biblio'
 import { ServiceError, requireAdoptedBrief, requireSearchReflection, FETCH_PICK_HINT } from './research'
+import { counterQueriesForResearchQuestion, counterQueryRan, type CounterQuery } from '../../../shared/literature-boundary'
 import { contactUserAgent, resolveContactEmail } from '../contact-email'
 
 /**
@@ -66,6 +67,8 @@ export const literatureInputSchema = z.object({
   year_to: z.number().int().min(1500).max(2100).optional(),
   open_access_only: z.boolean().optional(),
   note: z.string().optional(),
+  /** Research-Frage, deren stützende Query das ist. Liefert die zusätzlichen Gegen-Queries. */
+  sub_question_id: z.string().min(1).optional(),
 })
 
 export interface LiteratureHit {
@@ -95,6 +98,8 @@ export interface LiteratureResult {
   hits: LiteratureHit[]
   search_log_ids: string[]
   hint: string
+  /** Gesetzt, wenn die Suche einer Research-Frage zugeordnet war. Ergänzt die stützende Query, ersetzt sie nicht. */
+  counter_queries?: Array<CounterQuery & { already_run: boolean }>
 }
 
 async function getJson(url: string, extraHeaders: Record<string, string> = {}): Promise<unknown> {
@@ -748,6 +753,18 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
   }
   requireAdoptedBrief(repo, input.project_id)
   requireSearchReflection(repo, input.project_id)
+  let researchQuestion: { id: string; question: string } | null = null
+  if (input.sub_question_id) {
+    const sq = repo.getSubQuestion(input.sub_question_id)
+    if (!sq || sq.project_id !== input.project_id || sq.status === 'dropped') {
+      throw new ServiceError(
+        'sub_question_not_found',
+        `Teilfrage ${input.sub_question_id} liegt nicht in diesem Projekt.`,
+        'Nimm die sub_question_id aus plan_research. Die Gegen-Queries hängen an dieser Research-Frage, der Slot später am Kapitel.'
+      )
+    }
+    researchQuestion = { id: sq.id, question: sq.question }
+  }
   const brief = repo.getAdoptedBrief(input.project_id)
   const yearFrom = input.year_from ?? brief?.year_from ?? undefined
   const yearTo = input.year_to ?? brief?.year_to ?? undefined
@@ -880,6 +897,21 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
   const triangulated = hits.filter((h) => h.found_via.length > 1).length
   const withGraph = hits.filter((h) => (h.graph_edges?.length ?? 0) > 0).length
   const needsEnglishHint = queries.length === 1 && looksGermanQuery(primaryQuery)
+  const loggedQueries = researchQuestion ? repo.listSearchLog(input.project_id).map((entry) => entry.query) : []
+  const counter_queries = researchQuestion
+    ? counterQueriesForResearchQuestion(researchQuestion.question).map((item) => ({
+        ...item,
+        already_run: counterQueryRan(loggedQueries, item.query),
+      }))
+    : undefined
+  const pendingCounter = counter_queries?.filter((item) => !item.already_run) ?? []
+  const counterHint = !counter_queries
+    ? ''
+    : pendingCounter.length > 0
+      ? ` Gegen- und Prüf-Queries zu dieser Research-Frage, zusätzlich und nicht statt dieser stützenden Suche: ${pendingCounter
+          .map((item) => `„${item.query}“ (${item.label})`)
+          .join('; ')}. Nach reflect_search mit derselben sub_question_id ausführen. Danach assess_abstracts für das Kapitel. boundary_or_null im Slot nicht als unpassend verwerfen.`
+      : ' Die Gegen- und Prüf-Queries dieser Research-Frage liegen schon im Pool. Als Nächstes assess_abstracts für das Kapitel. boundary_or_null im Slot nicht als unpassend verwerfen.'
 
   return {
     query: input.query,
@@ -888,6 +920,7 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
     total: hits.length,
     hits,
     search_log_ids: logIds,
+    counter_queries,
     hint:
       `${hits.length} Arbeiten aus ${used.map((b) => BACKEND_LABEL[b]).join(', ')}` +
       (queries.length > 1 ? ` (zweisprachig: «${primaryQuery}» + «${englishQuery}»)` : '') +
@@ -911,7 +944,8 @@ export async function searchLiterature(repo: Repo, rawInput: unknown, actor: str
         : '') +
       (brief?.discipline === 'psychology'
         ? ` Disziplin Psychologie: OpenAlex/Crossref/Europe PMC/Semantic Scholar/OpenAIRE (optional backends mit pubmed für direktes NCBI-MeSH-Mapping ergänzen). PSYNDEX hat keine offene API (Institutszugang über EBSCO/Ovid; Einzelnutzer: PubPsych im Browser, https://www.pubpsych.eu — Query «${input.query}»). Treffer von dort mit fetch_source einlesen, das Portal nicht scrapen.`
-        : ''),
+        : '') +
+      counterHint,
   }
 }
 

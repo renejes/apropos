@@ -97,6 +97,16 @@ export interface Source {
   sub_question_id: string | null
   /** Alle Teilfragen, die diese Quelle abdeckt (Many-to-Many, Schema v23). */
   sub_question_ids?: string[]
+  /**
+   * Kapitel, in denen diese Quelle im Gegenperspektive-Slot liegt.
+   * Leer oder fehlend = stützend bzw. nicht zugeordnet. Zählt nicht als supporting-Beleg.
+   */
+  boundary_slots?: Array<{
+    sub_question_id: string
+    boundary_subtype: 'moderator' | 'null_or_replication' | 'measurement_mismatch'
+    evidence_quality_score: number
+    nuance_summary: string
+  }>
   /** Gesetzt, wenn das Zitat per Offset aus einem selbst abgerufenen Dokument stammt. */
   document_id: string | null
   quote_start: number | null

@@ -6,6 +6,7 @@ import { sourceSubQuestionIds, type Extraction, type FetchedDocument, type Proje
 import { formatCreatorDisplay } from '../../../shared/authors'
 import { resolveCitedPage } from '../../../shared/page-offset'
 import { formatSynthesisQuoteLine, synthesisForSource } from '../../../shared/source-synthesis'
+import { gegenperspektiveChapters, renderGegenperspektiveMarkdown } from '../../../shared/literature-boundary'
 import { formatStudyMethodology, renderSynthesisMatrixMarkdown } from '../../../shared/synthesis-matrix'
 import { ServiceError } from '../services/research'
 import { formatLocator, locatorStyleForLang, resolveSourcePdfPath } from '../services/biblio'
@@ -215,6 +216,30 @@ export function renderPenwrightDossier(
   if (synthesisMd.trim()) {
     lines.push(synthesisMd.trimEnd(), '')
   }
+
+  const gegenperspektive = renderGegenperspektiveMarkdown(
+    gegenperspektiveChapters({
+      chapters: state.subQuestions.map((sq) => ({
+        id: sq.id,
+        title: sq.question,
+        dropped: sq.status === 'dropped',
+      })),
+      sources: state.sources.map((source) => {
+        const synthesis = synthesisForSource(state, source.id)
+        return {
+          id: source.id,
+          title: source.title,
+          citekey: source.citekey,
+          review_status: source.review_status,
+          retracted: source.is_retracted === 1,
+          boundary_slots: source.boundary_slots,
+          summary: synthesis?.summary ?? null,
+          quoteLines: synthesis ? synthesis.quotes.map((quote) => formatSynthesisQuoteLine(source, quote)) : [],
+        }
+      }),
+    })
+  )
+  if (gegenperspektive.trim()) lines.push(gegenperspektive.trimEnd(), '')
 
   lines.push(`## Übernommene Quellen (${signedSources.length})`, '')
   if (signedSources.length === 0) {

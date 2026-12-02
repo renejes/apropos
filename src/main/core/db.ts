@@ -12,7 +12,7 @@ import type { JournalMode } from '../../shared/types'
 export type DB = Database.Database
 
 /** Exportiert, damit Tests gegen den tatsächlichen Stand prüfen statt gegen eine abgeschriebene Zahl. */
-export const SCHEMA_VERSION = 26 // v26 Synthese je Quelle (Zusammenfassung + Zitate mit Seite)
+export const SCHEMA_VERSION = 27 // v27 Gegenperspektive: Bewertung je Kapitel, Slot an der Teilfrage
 
 const SCHEMA = /* sql */ `
 CREATE TABLE IF NOT EXISTS projects (
@@ -321,6 +321,10 @@ CREATE TABLE IF NOT EXISTS source_sub_questions (
   source_id       TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   sub_question_id TEXT NOT NULL REFERENCES sub_questions(id) ON DELETE CASCADE,
   created_at      TEXT NOT NULL,
+  literature_slot TEXT CHECK (literature_slot IS NULL OR literature_slot IN ('supporting','boundary')),
+  boundary_subtype TEXT CHECK (boundary_subtype IS NULL OR boundary_subtype IN ('moderator','null_or_replication','measurement_mismatch')),
+  evidence_quality_score INTEGER,
+  nuance_summary  TEXT,
   PRIMARY KEY (source_id, sub_question_id)
 );
 CREATE INDEX IF NOT EXISTS idx_source_subq_sq ON source_sub_questions(sub_question_id);
@@ -569,6 +573,25 @@ CREATE TABLE IF NOT EXISTS source_syntheses (
 );
 CREATE INDEX IF NOT EXISTS idx_source_syntheses_project ON source_syntheses(project_id);
 
+-- v27: Abstract-Bewertung je Kapitel. Die Gegen-Queries hängen an der Research-Frage,
+-- der Slot an der Teilfrage (Gliederungseinheit).
+CREATE TABLE IF NOT EXISTS screening_assessments (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  candidate_id TEXT NOT NULL REFERENCES screening_candidates(id) ON DELETE CASCADE,
+  sub_question_id TEXT NOT NULL REFERENCES sub_questions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('supporting','boundary_or_null','irrelevant')),
+  boundary_subtype TEXT CHECK (boundary_subtype IS NULL OR boundary_subtype IN ('moderator','null_or_replication','measurement_mismatch')),
+  evidence_quality_score INTEGER NOT NULL,
+  nuance_summary TEXT,
+  thematic_relevance INTEGER NOT NULL DEFAULT 0,
+  slot TEXT CHECK (slot IS NULL OR slot IN ('supporting','boundary')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (candidate_id, sub_question_id)
+);
+CREATE INDEX IF NOT EXISTS idx_screening_assessments_chapter ON screening_assessments(project_id, sub_question_id);
+
 -- FTS5-Volltextsuche (Raw-SQL, per Trigger synchron; siehe documentation/01)
 CREATE VIRTUAL TABLE IF NOT EXISTS sources_fts USING fts5(
   title, reason, extraction, contribution, verbatim_quote,
@@ -777,6 +800,12 @@ function migrate(db: DB): void {
       addColumnIfMissing(db, 'screening_candidates', 'shortlist_note', 'TEXT')
       // v26: Tabelle source_syntheses kommt aus SCHEMA (CREATE IF NOT EXISTS).
       db.exec(`CREATE INDEX IF NOT EXISTS idx_source_syntheses_project ON source_syntheses(project_id)`)
+      // v27: Gegenperspektive. Neue Tabelle kommt aus SCHEMA. Slot-Spalten an bestehenden Links.
+      addColumnIfMissing(db, 'source_sub_questions', 'literature_slot', 'TEXT')
+      addColumnIfMissing(db, 'source_sub_questions', 'boundary_subtype', 'TEXT')
+      addColumnIfMissing(db, 'source_sub_questions', 'evidence_quality_score', 'INTEGER')
+      addColumnIfMissing(db, 'source_sub_questions', 'nuance_summary', 'TEXT')
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_screening_assessments_chapter ON screening_assessments(project_id, sub_question_id)`)
       // FTS5 mit external content: Wurde der Index je neu angelegt (oder lief er aus dem
       // Tritt), zerstört der erste UPDATE-Trigger die Datei mit "database disk image is
       // malformed", weil er eine nicht indizierte Zeile löschen will. Ein Rebuild nach

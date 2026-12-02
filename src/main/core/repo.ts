@@ -2,6 +2,14 @@ import { randomUUID, createHash } from 'crypto'
 import type { DB } from './db'
 import { nowIso } from './db'
 import { buildFtsMatchQuery, extractCorpusTerms, findTextMatches } from '../../shared/corpus-search'
+import {
+  boundaryExclusionMessage,
+  isAbstractRole,
+  isBoundarySubtype,
+  type BoundarySubtype,
+  type LiteratureSlot,
+  type ScreeningAssessmentRecord,
+} from '../../shared/literature-boundary'
 import type {
   ChatMessage,
   Claim,
@@ -400,7 +408,7 @@ export class Repo {
       this.touchProject(input.project_id)
       this.logEvent(input.project_id, input.actor, 'source.added', { source_id: id, url: input.url, title: input.title, sub_question_ids: sqIds })
     })
-    return this.getSource(id)!
+    return this.stampBoundarySlots(id)
   }
 
   private hydrateSources(rows: Source[]): Source[] {
@@ -409,25 +417,46 @@ export class Repo {
     const placeholders = rows.map(() => '?').join(', ')
     const links = this.db
       .prepare(
-        `SELECT source_id, sub_question_id FROM source_sub_questions
+        `SELECT source_id, sub_question_id, literature_slot, boundary_subtype, evidence_quality_score, nuance_summary
+         FROM source_sub_questions
          WHERE source_id IN (${placeholders})
          ORDER BY created_at ASC, rowid ASC`
       )
-      .all(...rows.map((r) => r.id)) as Array<{ source_id: string; sub_question_id: string }>
+      .all(...rows.map((r) => r.id)) as Array<{
+      source_id: string
+      sub_question_id: string
+      literature_slot: string | null
+      boundary_subtype: string | null
+      evidence_quality_score: number | null
+      nuance_summary: string | null
+    }>
+    const boundaryBySource = new Map<string, NonNullable<Source['boundary_slots']>>()
     for (const link of links) {
       const list = bySource.get(link.source_id) ?? []
       if (!list.includes(link.sub_question_id)) list.push(link.sub_question_id)
       bySource.set(link.source_id, list)
+      if (link.literature_slot === 'boundary' && isBoundarySubtype(link.boundary_subtype) && link.nuance_summary?.trim()) {
+        const slots = boundaryBySource.get(link.source_id) ?? []
+        slots.push({
+          sub_question_id: link.sub_question_id,
+          boundary_subtype: link.boundary_subtype,
+          evidence_quality_score: link.evidence_quality_score ?? 0,
+          nuance_summary: link.nuance_summary.trim(),
+        })
+        boundaryBySource.set(link.source_id, slots)
+      }
     }
     return rows.map((row) => {
       const list = bySource.get(row.id) ?? []
       if (row.sub_question_id && !list.includes(row.sub_question_id)) {
         list.unshift(row.sub_question_id)
       }
+      const boundary = boundaryBySource.get(row.id)
       return {
         ...row,
         sub_question_id: list[0] ?? row.sub_question_id ?? null,
         sub_question_ids: list,
+        boundary_slots: boundary && boundary.length > 0 ? boundary : undefined,
       }
     })
   }
@@ -1136,6 +1165,137 @@ export class Repo {
     })
   }
 
+  upsertScreeningAssessment(input: {
+    project_id: string
+    candidate_id: string
+    sub_question_id: string
+    role: ScreeningAssessmentRecord['role']
+    boundary_subtype: BoundarySubtype | null
+    evidence_quality_score: number
+    nuance_summary: string | null
+    thematic_relevance: number
+    slot: LiteratureSlot | null
+  }): void {
+    const ts = nowIso()
+    this.db
+      .prepare(
+        `INSERT INTO screening_assessments (
+           id, project_id, candidate_id, sub_question_id, role, boundary_subtype,
+           evidence_quality_score, nuance_summary, thematic_relevance, slot, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(candidate_id, sub_question_id) DO UPDATE SET
+           role = excluded.role,
+           boundary_subtype = excluded.boundary_subtype,
+           evidence_quality_score = excluded.evidence_quality_score,
+           nuance_summary = excluded.nuance_summary,
+           thematic_relevance = excluded.thematic_relevance,
+           slot = excluded.slot,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        randomUUID(),
+        input.project_id,
+        input.candidate_id,
+        input.sub_question_id,
+        input.role,
+        input.boundary_subtype,
+        input.evidence_quality_score,
+        input.nuance_summary,
+        input.thematic_relevance,
+        input.slot,
+        ts,
+        ts
+      )
+  }
+
+  listScreeningAssessments(projectId: string, subQuestionId?: string): ScreeningAssessmentRecord[] {
+    const rows = (
+      subQuestionId
+        ? this.db
+            .prepare(`SELECT * FROM screening_assessments WHERE project_id = ? AND sub_question_id = ? ORDER BY updated_at ASC`)
+            .all(projectId, subQuestionId)
+        : this.db.prepare(`SELECT * FROM screening_assessments WHERE project_id = ? ORDER BY updated_at ASC`).all(projectId)
+    ) as AssessmentRow[]
+    return rows.map(mapAssessment)
+  }
+
+  /** Schreibt den Slot neu. Null räumt supporting und boundary ab. */
+  setAssessmentSlot(candidateId: string, subQuestionId: string, slot: LiteratureSlot | null): void {
+    this.db
+      .prepare(`UPDATE screening_assessments SET slot = ?, updated_at = ? WHERE candidate_id = ? AND sub_question_id = ?`)
+      .run(slot, nowIso(), candidateId, subQuestionId)
+  }
+
+  setSourceBoundarySlot(
+    sourceId: string,
+    subQuestionId: string,
+    data: { boundary_subtype: BoundarySubtype; evidence_quality_score: number; nuance_summary: string } | null
+  ): void {
+    if (!data) {
+      this.db
+        .prepare(
+          `UPDATE source_sub_questions
+           SET literature_slot = NULL, boundary_subtype = NULL, evidence_quality_score = NULL, nuance_summary = NULL
+           WHERE source_id = ? AND sub_question_id = ?`
+        )
+        .run(sourceId, subQuestionId)
+      return
+    }
+    this.db
+      .prepare(
+        `UPDATE source_sub_questions
+         SET literature_slot = 'boundary', boundary_subtype = ?, evidence_quality_score = ?, nuance_summary = ?
+         WHERE source_id = ? AND sub_question_id = ?`
+      )
+      .run(data.boundary_subtype, data.evidence_quality_score, data.nuance_summary, sourceId, subQuestionId)
+  }
+
+  /** Hängt einen schon gespeicherten Boundary-Slot an die Teilfragen-Links dieser Quelle. */
+  stampBoundarySlots(sourceId: string): Source {
+    const src = this.getSource(sourceId)
+    if (!src) throw new Error(`source ${sourceId} not found`)
+    const candidate = this.findScreeningCandidate(src.project_id, { doi: src.doi, url: src.url })
+    if (!candidate) return src
+    const assigned = new Set(src.sub_question_ids ?? [])
+    const boundary = this.listScreeningAssessments(src.project_id).filter(
+      (row) => row.candidate_id === candidate.id && row.slot === 'boundary' && assigned.has(row.sub_question_id)
+    )
+    for (const row of boundary) {
+      if (!isBoundarySubtype(row.boundary_subtype) || !row.nuance_summary) continue
+      this.setSourceBoundarySlot(sourceId, row.sub_question_id, {
+        boundary_subtype: row.boundary_subtype,
+        evidence_quality_score: row.evidence_quality_score,
+        nuance_summary: row.nuance_summary,
+      })
+    }
+    return this.getSource(sourceId)!
+  }
+
+  boundaryExclusionForCandidate(candidateId: string): { message: string; hint: string } | null {
+    const row = this.db
+      .prepare(`SELECT 1 AS ok FROM screening_assessments WHERE candidate_id = ? AND slot = 'boundary' LIMIT 1`)
+      .get(candidateId) as { ok: number } | undefined
+    if (!row) return null
+    const candidate = this.getScreeningCandidate(candidateId)
+    return boundaryExclusionMessage(candidate?.title ?? 'Dieser Treffer')
+  }
+
+  boundaryExclusionForUrl(projectId: string, url: string, doi: string | null): { message: string; hint: string } | null {
+    const candidate = this.findScreeningCandidate(projectId, { doi, url })
+    if (candidate) {
+      const fromCandidate = this.boundaryExclusionForCandidate(candidate.id)
+      if (fromCandidate) return fromCandidate
+    }
+    const doiKey = doi?.toLowerCase() ?? null
+    const source = this.listSources(projectId).find(
+      (item) =>
+        (item.boundary_slots?.length ?? 0) > 0 &&
+        (item.url === url || (doiKey != null && item.doi?.toLowerCase() === doiKey))
+    )
+    if (!source) return null
+    return boundaryExclusionMessage(source.title)
+  }
+
   /** Leerer Volltext wird zum Capture-Auftrag, damit die bestehende PDF-Ablage andockt. */
   ensureCaptureReason(id: string, reason: string): void {
     this.db.prepare(`UPDATE documents SET capture_reason = ? WHERE id = ? AND char_len = 0`).run(reason, id)
@@ -1469,14 +1629,38 @@ export class Repo {
     }
     const primary = unique[0] ?? null
     const at = nowIso()
+    const previous = this.db
+      .prepare(
+        `SELECT sub_question_id, literature_slot, boundary_subtype, evidence_quality_score, nuance_summary
+         FROM source_sub_questions WHERE source_id = ?`
+      )
+      .all(sourceId) as Array<{
+      sub_question_id: string
+      literature_slot: string | null
+      boundary_subtype: string | null
+      evidence_quality_score: number | null
+      nuance_summary: string | null
+    }>
+    const prevBySq = new Map(previous.map((row) => [row.sub_question_id, row]))
     this.tx(() => {
       this.db.prepare(`UPDATE sources SET sub_question_id = ? WHERE id = ?`).run(primary, sourceId)
       this.db.prepare(`DELETE FROM source_sub_questions WHERE source_id = ?`).run(sourceId)
       const ins = this.db.prepare(
-        `INSERT OR IGNORE INTO source_sub_questions (source_id, sub_question_id, created_at) VALUES (?, ?, ?)`
+        `INSERT INTO source_sub_questions (
+           source_id, sub_question_id, created_at, literature_slot, boundary_subtype, evidence_quality_score, nuance_summary
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
       for (const sqId of unique) {
-        ins.run(sourceId, sqId, at)
+        const prev = prevBySq.get(sqId)
+        ins.run(
+          sourceId,
+          sqId,
+          at,
+          prev?.literature_slot ?? null,
+          prev?.boundary_subtype ?? null,
+          prev?.evidence_quality_score ?? null,
+          prev?.nuance_summary ?? null
+        )
       }
       this.touchProject(src.project_id)
       this.logEvent(src.project_id, actor, 'source.assigned', {
@@ -1485,7 +1669,7 @@ export class Repo {
         sub_question_ids: unique,
       })
     })
-    return this.getSource(sourceId)!
+    return this.stampBoundarySlots(sourceId)
   }
 
   /** Fügt einer Quelle eine weitere Teilfrage hinzu, ohne bestehende Zuordnungen zu löschen. */
@@ -1506,6 +1690,12 @@ export class Repo {
    */
   private static readonly VERIFIED_SQL = `(quote_verified = 1 OR review_status = 'human_signed') AND review_status != 'rejected' AND COALESCE(is_retracted, 0) = 0`
 
+  /** Primärzuordnung zählt nicht, wenn genau dieser Link im Gegenperspektive-Slot liegt. */
+  private static readonly NOT_BOUNDARY_PRIMARY = `NOT EXISTS (
+    SELECT 1 FROM source_sub_questions b
+    WHERE b.source_id = sources.id AND b.sub_question_id = sources.sub_question_id AND b.literature_slot = 'boundary'
+  )`
+
   /**
    * Belegte Quellen je Teilfrage — Grundlage der Abdeckungsrechnung.
    * COUNT(DISTINCT url): dieselbe Fundstelle mehrfach einzutragen darf `min_sources`
@@ -1520,10 +1710,12 @@ export class Repo {
            FROM source_sub_questions ssq
            JOIN sources s ON s.id = ssq.source_id
            WHERE s.project_id = @p AND ${Repo.VERIFIED_SQL}
+             AND COALESCE(ssq.literature_slot, 'supporting') != 'boundary'
            UNION
            SELECT sub_question_id AS sq, url
            FROM sources
            WHERE project_id = @p AND sub_question_id IS NOT NULL AND ${Repo.VERIFIED_SQL}
+             AND ${Repo.NOT_BOUNDARY_PRIMARY}
          )
          GROUP BY sq`
       )
@@ -1540,10 +1732,12 @@ export class Repo {
            FROM source_sub_questions ssq
            JOIN sources s ON s.id = ssq.source_id
            WHERE s.project_id = @p AND review_status != 'rejected'
+             AND COALESCE(ssq.literature_slot, 'supporting') != 'boundary'
            UNION
            SELECT sub_question_id AS sq, url
            FROM sources
            WHERE project_id = @p AND sub_question_id IS NOT NULL AND review_status != 'rejected'
+             AND ${Repo.NOT_BOUNDARY_PRIMARY}
          )
          GROUP BY sq`
       )
@@ -2987,6 +3181,35 @@ function screeningIdentity(hit: ScreeningHitInput): { doi: string | null; url: s
   const rawUrl = hit.url?.trim() || (doi ? `https://doi.org/${doi}` : null)
   if (!rawUrl) return null
   return { doi, url: canonicalScreeningUrl(rawUrl) }
+}
+
+interface AssessmentRow {
+  id: string
+  project_id: string
+  candidate_id: string
+  sub_question_id: string
+  role: string
+  boundary_subtype: string | null
+  evidence_quality_score: number
+  nuance_summary: string | null
+  thematic_relevance: number
+  slot: string | null
+}
+
+function mapAssessment(row: AssessmentRow): ScreeningAssessmentRecord {
+  const slot: LiteratureSlot | null = row.slot === 'supporting' || row.slot === 'boundary' ? row.slot : null
+  return {
+    id: row.id,
+    project_id: row.project_id,
+    candidate_id: row.candidate_id,
+    sub_question_id: row.sub_question_id,
+    role: isAbstractRole(row.role) ? row.role : 'irrelevant',
+    boundary_subtype: isBoundarySubtype(row.boundary_subtype) ? row.boundary_subtype : null,
+    evidence_quality_score: row.evidence_quality_score,
+    nuance_summary: row.nuance_summary,
+    thematic_relevance: row.thematic_relevance,
+    slot,
+  }
 }
 
 function mapScreening(row: ScreeningRow): ScreeningCandidate {

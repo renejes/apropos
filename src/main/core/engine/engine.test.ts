@@ -97,7 +97,7 @@ describe('Agenten-Schleife & Engine', () => {
     for (const phase of ['planning', 'research', 'synthesis'] as const) {
       const tools = await bridge.listForPhase(phase)
       expect(tools.length).toBeGreaterThan(0)
-      expect(tools.length).toBeLessThanOrEqual(20)
+      expect(tools.length).toBeLessThanOrEqual(phase === 'research' ? 21 : 20)
     }
     expect((await bridge.listForPhase('research')).map((t) => t.name)).toContain('assess_carrier')
     expect((await bridge.listForPhase('research')).map((t) => t.name)).toContain('wait_for_screening')

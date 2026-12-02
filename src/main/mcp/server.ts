@@ -46,6 +46,8 @@ import {
   toggleMark,
 } from '../core/services/visual'
 import { searchLiterature, snowballLiterature, LITERATURE_BACKENDS } from '../core/services/literature'
+import { assessAbstracts, researchQuestionCounterPlan } from '../core/services/literature-boundary'
+import { ABSTRACT_SCORING_PROMPT, abstractAssessmentSchema } from '../../shared/literature-boundary'
 import { exportSignedToZotero, ingestZoteroPdf, searchZotero } from '../core/services/zotero'
 import { includeScreeningInProject, listScreeningDesk, nominateLikelyWorks, waitForScreening } from '../core/services/screening'
 import { assessCarrier } from '../core/services/carriers'
@@ -669,12 +671,17 @@ export function buildMcpServer(deps: McpDeps): McpServer {
       try {
         const { sub_questions, round } = planResearch(repo, args, actor())
         const asked = args.sub_questions?.length ?? sub_questions.length
+        const research_questions = researchQuestionCounterPlan(repo, args.project_id)
         return ok({
           created: sub_questions.map((s) => ({ sub_question_id: s.id, question: s.question, min_sources: s.min_sources })),
           skipped_as_duplicate: asked - sub_questions.length,
           round: round.round_index,
+          research_questions,
           next_step:
-            'Recherchiere Teilfrage für Teilfrage. Erfasse jede Quelle mit add_source UND sub_question_id. ' +
+            'Recherchiere Research-Frage für Research-Frage. Zuerst die stützenden Queries, dann die counter_queries derselben Frage ' +
+            '(Meta-Analyse/Review, Replikation/Nullbefund, Moderator/Kontext) — zusätzlich, nicht stattdessen, und nicht noch einmal pro Kapitel. ' +
+            'search_literature mit sub_question_id. Danach assess_abstracts je Kapitel. ' +
+            'Erfasse stützende Quellen und die Gegenquellen aus dem Slot mit add_source UND sub_question_id. ' +
             'Rufe danach next_round auf — der Server sagt dir, ob noch Lücken offen sind.',
         })
       } catch (err) {
@@ -782,7 +789,10 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         'Ausgeschlossene Treffer bleiben gesperrt. url ist die Landing-Page/DOI. ' +
         'OpenAIRE-Treffer können graph_edges (Förderprojekte, Organisationen) mitliefern — das ist Zusatz, die Suche selbst ist der Graph-API-Suchindex hinter Explore. ' +
         'Protokolliert sich selbst; kein log_search nötig. ' +
-        'Die nächste Suche erst nach reflect_search. Mehrfach gefundene Arbeiten stehen oben.',
+        'Die nächste Suche erst nach reflect_search. Mehrfach gefundene Arbeiten stehen oben. ' +
+        'Mit sub_question_id: das ist die Research-Frage der stützenden Query. Die Antwort nennt counter_queries ' +
+        '(Meta-Analyse/Review, Replikation/Nullbefund, Moderator/Kontext) zusätzlich, nicht stattdessen. ' +
+        'Danach assess_abstracts. boundary_or_null im Slot nicht als unpassend verwerfen.',
       inputSchema: {
         project_id: z.string(),
         query: z.string().min(3).describe('Suchbegriffe (bei deutschen Themen gerne deutsch, und zusätzlich query_en auf Englisch übergeben)'),
@@ -800,6 +810,11 @@ export function buildMcpServer(deps: McpDeps): McpServer {
         year_to: z.number().int().optional(),
         open_access_only: z.boolean().optional().describe('Nur frei zugängliche Arbeiten (nur die sind per fetch_source belegbar)'),
         note: z.string().optional().describe('Warum diese Suche? Landet im Protokoll.'),
+        sub_question_id: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Research-Frage aus plan_research. Die stützende Query bleibt query. Die Antwort ergänzt die Gegen-Queries dieser Frage.'),
       },
     },
     async (args) => {
@@ -919,6 +934,35 @@ export function buildMcpServer(deps: McpDeps): McpServer {
             abstract: c.abstract ? c.abstract.slice(0, 280) : null,
           })),
         })
+      } catch (err) {
+        return failFrom(err)
+      }
+    }
+  )
+
+  defineTool(
+    server,
+    'assess_abstracts',
+    {
+      title: 'Abstracts zum Kapitel bewerten',
+      description:
+        ABSTRACT_SCORING_PROMPT +
+        ' Aufruf je Kapitel (sub_question_id = Teilfrage), nachdem die Gegen-Queries der Research-Frage im Pool sind. ' +
+        'Der Server setzt den Slot. Vermutlich sinnvoll und der normale Übernehmen-Fluss bleiben.',
+      inputSchema: {
+        project_id: z.string(),
+        sub_question_id: z.string().describe('Kapitel, die Teilfrage aus plan_research'),
+        chapter_thesis: z
+          .string()
+          .min(10)
+          .optional()
+          .describe('Kapitelthese. Weglassen = Begründung der Teilfrage, sonst der Fragetext.'),
+        assessments: z.array(abstractAssessmentSchema).min(1).max(40),
+      },
+    },
+    async (args) => {
+      try {
+        return ok(assessAbstracts(repo, args, actor()))
       } catch (err) {
         return failFrom(err)
       }
@@ -2445,6 +2489,7 @@ ${
    - An einer übernommenen Quelle mit DOI: snowball_literature für Literaturverzeichnis und spätere Zitationen. Das sind Treffer, keine Quellen. Danach reflect_search.
    - Werke ohne oa_url, die oft zitiert werden: höchstens 10 mit nominate_likely_works auf den Human Desk („Vermutlich sinnvoll“), nicht den ganzen Stapel. note = Zitationszahl und Herkunft. Der Mensch lädt die PDF auf genau dieses Werk. Erst wenn read_document Text hat: add_source. Davor nicht zitieren.
    - Nach JEDER Suchwelle (search_zotero, search_literature, snowball_literature, search_documents, WebSearch) ZUERST reflect_search, BEVOR du erneut suchst: covered, underrepresented (vs Brief/Ziel, keine Stückzahl), next_action search|read|enough. Die nächste Query kommt aus dieser Lage. Lesen (read_document) ist dazwischen erlaubt — aber nicht alle Treffer abarbeiten. Hole wenige passende mit fetch_source, assess_carrier, add_source — Ordner auf den Arbeitstisch. Nicht wait_for_screening.
+   - Je Research-Frage zusätzlich zu den stützenden Queries die counter_queries aus plan_research (Meta-Analyse/Review, Replikation/Nullbefund/Bias, Moderator/Kontext). search_literature mit sub_question_id. Nicht statt der stützenden Suche und nicht noch einmal pro Kapitel. Danach assess_abstracts zum Kapitel. supporting bleibt die bisherige Top-N. boundary_or_null im Slot (höchstens drei, nur belastbare) mit fetch_source, add_source und später set_source_synthesis auf den Human Desk — nicht als unpassend verwerfen. irrelevant und schwache Ausreißer bleiben draußen. Vermutlich sinnvoll bleibt.
    - WebSearch darf danach AUCH für Wissenschaft entdecken (Instituts-PDFs, deutschsprachige Fassungen, sehr neue Preprints, die Register schlecht indexieren). Graue Literatur/News/Behörden ebenfalls WebSearch. Das Suchprotokoll kommt vom Hook. Was in den Bericht soll: fetch_source, nicht WebFetch. Snippets sind keine Quelle.
    - Quellen aus dem Netz liest du mit fetch_source (nicht mit WebFetch): Es speichert den Text und gibt ein Fenster mit Zeichenpositionen. PDF auf einer Website: parent_url der Fundstelle. Danach assess_carrier (carrier_id), dann SOFORT add_source mit document_id + quote_start + quote_end sowie der sub_question_id. Der Server schneidet das Zitat selbst heraus. Direkt-PDF ohne Landing: evidence_basis=insufficient, kein erfundenes Impressum.
    - Hochgeladene PDFs/Texte des Menschen sind Seed-Quellen: ZUERST list_corpus und search_documents, dann read_document (nicht WebFetch, nicht file://). Danach SOFORT add_source mit Offsets.
@@ -2463,7 +2508,7 @@ ${
    - should_continue=false → weiter zur Synthese; nimm das stop_reason in den Bericht auf.
    - Jederzeit get_coverage_gaps als Arbeitsliste. Das ist eine Zählung, kein Urteil — DEINE Einschätzung, ob die Recherche "reicht", zählt nicht.
 
-6. SYNTHESE: Für jede Quelle mit Volltext set_source_synthesis — Zusammenfassung zur Forschungsfrage plus 1–6 Zitate als Anker im gespeicherten Text. Der Server setzt die Seite. Ohne Volltext (Hochschulbibliothek, Capture, „Vermutlich sinnvoll“) kein set_source_synthesis, bis der Mensch PDF oder Text nachgelegt hat und read_document Text liefert. Zusammenfassung und Zitate schreibt der Server ins Dossier und synchronisiert es, sobald ein Penwright-Projekt verknüpft ist. Eine Berichtsdatei wird nicht erzeugt. link_claim_to_source bleibt für widersprechende Belege (support_type=contrasts). add_report_version nur aus human_signed und nur mit Zitaten, die in den Synthesen stehen. Offene Ordner nennen und nicht zitieren. Der Server lehnt unsignierte Zitate und offene Coverage-Lücken ab. Nur wenn der Nutzer ausdrücklich einen Zwischenstand will: acknowledge_gaps=true mit ehrlicher gap_acknowledgement. Es gibt keinen Tab Synthese und keinen Tab Karte.
+6. SYNTHESE: Für jede Quelle mit Volltext set_source_synthesis — Zusammenfassung zur Forschungsfrage plus 1–6 Zitate als Anker im gespeicherten Text, auch für Gegenquellen im Slot. Der Server setzt die Seite. Gegenquellen stehen im Dossier unter Gegenperspektive. Ohne Volltext (Hochschulbibliothek, Capture, „Vermutlich sinnvoll“) kein set_source_synthesis, bis der Mensch PDF oder Text nachgelegt hat und read_document Text liefert. Zusammenfassung und Zitate schreibt der Server ins Dossier und synchronisiert es, sobald ein Penwright-Projekt verknüpft ist. Eine Berichtsdatei wird nicht erzeugt. link_claim_to_source bleibt für widersprechende Belege (support_type=contrasts). add_report_version nur aus human_signed und nur mit Zitaten, die in den Synthesen stehen. Offene Ordner nennen und nicht zitieren. Der Server lehnt unsignierte Zitate und offene Coverage-Lücken ab. Nur wenn der Nutzer ausdrücklich einen Zwischenstand will: acknowledge_gaps=true mit ehrlicher gap_acknowledgement. Es gibt keinen Tab Synthese und keinen Tab Karte.
 
 7. ABSCHLUSS: re_verify mit depth=deterministic aufrufen und das Ergebnis zusammenfassen. Protokolliere den Verlauf per add_chat_log. Weise den Nutzer darauf hin, dass (a) eine geblindete Verify-Session (Werkzeug start_verify_session in einer NEUEN Unterhaltung) und (b) sein menschlicher Sign-off in der App noch ausstehen.
 

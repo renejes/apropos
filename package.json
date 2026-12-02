@@ -1,6 +1,6 @@
 {
   "name": "apropos",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Transparente KI-Research: local-first Desktop-App mit Provenienz-Erzwingung, Cursor-Agent und Schreibpaket für Easy Writing und Penwright.",
   "license": "GPL-3.0-or-later",
   "main": "out/main/index.js",
@@ -79,7 +79,7 @@
       "icon": "build/icons/icon.icns"
     },
     "dmg": {
-      "title": "apROPos 0.1.3"
+      "title": "apROPos 0.1.4"
     }
   }
 }

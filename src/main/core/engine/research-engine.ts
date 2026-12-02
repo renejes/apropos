@@ -189,6 +189,8 @@ const CONTRACT = `Du recherchierst über eine Plattform, die Provenienz ERZWINGT
   Abstracts sind keine Quelle. Pro offener Teilfrage den besten Treffer mit fetch_source lesen,
   dann assess_carrier und add_source — Ordner auf den Arbeitstisch. Nicht eine feste Stückzahl.
   Nicht wait_for_screening.
+  Je Research-Frage zusätzlich die Gegen-Queries (Meta-Analyse/Review, Replikation/Nullbefund, Moderator/Kontext),
+  nicht statt der stützenden Suche. Danach assess_abstracts. boundary_or_null im Slot nicht per exclude_source verwerfen.
   Diese Suchen protokollieren sich selbst; log_search ist dafür nicht nötig.
   Nach reflect_search darf WebSearch zusätzlich auch für Wissenschaft entdecken.
 - Nach jeder Suchwelle reflect_search, BEVOR du erneut suchst: covered, underrepresented

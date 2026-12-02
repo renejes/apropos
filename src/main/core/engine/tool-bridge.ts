@@ -40,6 +40,7 @@ const PHASE_TOOLS: Record<EnginePhase, string[]> = {
   ],
   research: [
     'search_literature',
+    'assess_abstracts',
     'include_screening',
     'wait_for_screening',
     'reflect_search',

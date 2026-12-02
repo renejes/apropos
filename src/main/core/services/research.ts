@@ -1710,6 +1710,10 @@ export function recordExclusion(repo: Repo, rawInput: unknown, actor: string): E
   const input = parseOrThrow(exclusionInputSchema, rawInput, 'exclusion_invalid')
   assertProject(repo, input.project_id)
   assertCorpusWritable(repo, input.project_id)
+  const blocked = repo.boundaryExclusionForUrl(input.project_id, input.url, extractDoi(input.url))
+  if (blocked) {
+    throw new ServiceError('boundary_slot', blocked.message, blocked.hint)
+  }
   const related = repo.listDocuments(input.project_id).find((d) => d.url === input.url)
   const ctx = related ? repo.getLatestDocumentContext(related.id) : undefined
   const entry = repo.addExcludedSource({

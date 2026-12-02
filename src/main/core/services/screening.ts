@@ -127,6 +127,10 @@ export function excludeScreeningCandidate(
       'Eine ausgeschlossene Karte kommt nicht zurück auf den Tisch.'
     )
   }
+  const blocked = repo.boundaryExclusionForCandidate(c.id)
+  if (blocked) {
+    throw new ServiceError('boundary_slot', blocked.message, blocked.hint)
+  }
   const trimmed = reason.trim()
   if (trimmed.length < screenExcludeSchemaReasonMin) {
     throw new ServiceError(
