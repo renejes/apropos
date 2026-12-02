@@ -12,7 +12,7 @@ import type { JournalMode } from '../../shared/types'
 export type DB = Database.Database
 
 /** Exportiert, damit Tests gegen den tatsächlichen Stand prüfen statt gegen eine abgeschriebene Zahl. */
-export const SCHEMA_VERSION = 25 // v25 Human-Desk-Shortlist „Vermutlich sinnvoll“ (shortlisted, shortlist_note)
+export const SCHEMA_VERSION = 26 // v26 Synthese je Quelle (Zusammenfassung + Zitate mit Seite)
 
 const SCHEMA = /* sql */ `
 CREATE TABLE IF NOT EXISTS projects (
@@ -558,6 +558,17 @@ CREATE TABLE IF NOT EXISTS event_log (
 );
 CREATE INDEX IF NOT EXISTS idx_events_project ON event_log(project_id);
 
+-- v26: Synthese je Quelle. Zusammenfassung und Zitate (mit Seite) für Dossier und Bericht.
+CREATE TABLE IF NOT EXISTS source_syntheses (
+  source_id    TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+  project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  summary      TEXT NOT NULL,
+  quotes_json  TEXT NOT NULL,
+  updated_at   TEXT NOT NULL,
+  updated_by   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_source_syntheses_project ON source_syntheses(project_id);
+
 -- FTS5-Volltextsuche (Raw-SQL, per Trigger synchron; siehe documentation/01)
 CREATE VIRTUAL TABLE IF NOT EXISTS sources_fts USING fts5(
   title, reason, extraction, contribution, verbatim_quote,
@@ -764,6 +775,8 @@ function migrate(db: DB): void {
       // v25: kurze Liste für den Human Desk. Der Screening-Stapel bleibt auf dem Agent-Desk.
       addColumnIfMissing(db, 'screening_candidates', 'shortlisted', 'INTEGER NOT NULL DEFAULT 0')
       addColumnIfMissing(db, 'screening_candidates', 'shortlist_note', 'TEXT')
+      // v26: Tabelle source_syntheses kommt aus SCHEMA (CREATE IF NOT EXISTS).
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_source_syntheses_project ON source_syntheses(project_id)`)
       // FTS5 mit external content: Wurde der Index je neu angelegt (oder lief er aus dem
       // Tritt), zerstört der erste UPDATE-Trigger die Datei mit "database disk image is
       // malformed", weil er eine nicht indizierte Zeile löschen will. Ein Rebuild nach

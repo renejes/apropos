@@ -329,6 +329,11 @@ const api = {
     ipcRenderer.on('ui:openManual', listener)
     return () => ipcRenderer.removeListener('ui:openManual', listener)
   },
+  onTogglePane: (cb: (pane: 'sidebar' | 'chat' | 'desk') => void): (() => void) => {
+    const listener = (_event: unknown, pane: 'sidebar' | 'chat' | 'desk') => cb(pane)
+    ipcRenderer.on('ui:togglePane', listener)
+    return () => ipcRenderer.removeListener('ui:togglePane', listener)
+  },
 }
 
 export type RendererApi = typeof api

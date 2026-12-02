@@ -639,7 +639,7 @@ function ProjectNotesCard({ state, onReload }: { state: ProjectState; onReload: 
     <Card className="p-4">
       <SectionTitle>Arbeitsnotizen</SectionTitle>
       <p className="mb-3 text-xs leading-relaxed text-muted">
-        Notizen ohne Teilfrage (NOTES.md). Was zu einer Teilfrage gehört, liegt im Untertab auf dem Agent-Desk.
+        Notizen ohne Teilfrage (NOTES.md). Der AI Desk zeigt nur die Liste der gefundenen Quellen.
         Querverweise, Sackgassen, nächste Vermutung — <strong>kein Beleg</strong>. Bericht und BibTeX ignorieren diese
         Datei. Die KI hängt Einträge an; du kannst den ganzen Text hier kürzen.
       </p>
@@ -659,6 +659,22 @@ function ProjectNotesCard({ state, onReload }: { state: ProjectState; onReload: 
         {dirty && <span className="text-xs text-muted">ungespeichert</span>}
       </div>
       {error && <p className="mt-2 text-xs text-warn">{error}</p>}
+      {state.lane_notes.some((note) => note.markdown.trim().length > 0) && (
+        <div className="mt-4 space-y-3 border-t border-hairline pt-3">
+          <p className="text-xs text-muted">Notizen je Teilfrage. Kein Beleg. Der AI Desk listet sie nicht.</p>
+          {state.lane_notes
+            .filter((note) => note.markdown.trim().length > 0)
+            .map((note) => {
+              const question = state.subQuestions.find((sq) => sq.id === note.sub_question_id)?.question ?? 'Teilfrage'
+              return (
+                <section key={note.sub_question_id}>
+                  <div className="mb-1 text-xs font-medium text-secondary">{question}</div>
+                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-fg">{note.markdown}</pre>
+                </section>
+              )
+            })}
+        </div>
+      )}
     </Card>
   )
 }

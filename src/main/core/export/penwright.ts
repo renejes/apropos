@@ -5,6 +5,7 @@ import type { Repo } from '../repo'
 import { sourceSubQuestionIds, type Extraction, type FetchedDocument, type ProjectState, type Source } from '../../../shared/types'
 import { formatCreatorDisplay } from '../../../shared/authors'
 import { resolveCitedPage } from '../../../shared/page-offset'
+import { formatSynthesisQuoteLine, renderHandoverReport, synthesisForSource } from '../../../shared/source-synthesis'
 import { formatStudyMethodology, renderSynthesisMatrixMarkdown } from '../../../shared/synthesis-matrix'
 import { ServiceError } from '../services/research'
 import { formatLocator, locatorStyleForLang, resolveSourcePdfPath } from '../services/biblio'
@@ -13,6 +14,7 @@ import { renderSearchDocumentation } from './markdown'
 import { renderDoNotClaim } from './pack-content'
 
 export const APROPOS_DOSSIER_FILE = 'apropos-dossier.md'
+export const APROPOS_REPORT_FILE = 'apropos-bericht.md'
 const ROOT_CANDIDATES = ['main.typ', 'document.typ', 'index.typ'] as const
 
 export const penwrightSyncSchema = z.object({
@@ -201,6 +203,8 @@ export function renderPenwrightDossier(
     '',
     state.project.research_question || '_(keine hinterlegt)_',
     '',
+    `Der Bericht aus diesen Zusammenfassungen und Zitaten liegt in \`${APROPOS_REPORT_FILE}\` und wird mit diesem Dossier synchronisiert.`,
+    '',
   ]
 
   if (state.researchBrief?.goal) {
@@ -254,6 +258,13 @@ export function renderPenwrightDossier(
       lines.push(`- **Beitrag zur Arbeit:** ${s.contribution}`)
       if (s.verbatim_quote) {
         lines.push(`- **Wörtlicher Beleg:** „${s.verbatim_quote.replace(/\s+/g, ' ').trim()}“`)
+      }
+      const synthesis = synthesisForSource(state, s.id)
+      if (synthesis) {
+        lines.push(`- **Zusammenfassung:** ${synthesis.summary.trim()}`)
+        for (const quote of synthesis.quotes) {
+          lines.push(`- **Zitat:** ${formatSynthesisQuoteLine(s, quote)}`)
+        }
       }
       const extras: Extraction[] = state.extractions.filter((e) => e.source_id === s.id)
       for (const ex of extras) {
@@ -404,6 +415,12 @@ export function syncToPenwright(repo: Repo, rawInput: unknown, actor: string): P
   const dossierAbs = join(absDir, APROPOS_DOSSIER_FILE)
   writeAtomic(dossierAbs, dossier.endsWith('\n') ? dossier : `${dossier}\n`)
   files.push(APROPOS_DOSSIER_FILE)
+
+  const reportRaw = renderHandoverReport({ ...state, sources: merged.sources })
+  const report = rewriteCitekeys(reportRaw, merged.remapped)
+  const reportAbs = join(absDir, APROPOS_REPORT_FILE)
+  writeAtomic(reportAbs, report.endsWith('\n') ? report : `${report}\n`)
+  files.push(APROPOS_REPORT_FILE)
 
   if (project.penwright_dir !== absDir) {
     repo.setPenwrightDir(project.id, absDir, actor)

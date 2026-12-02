@@ -134,6 +134,29 @@ export interface Source {
   created_by: string
 }
 
+/** Ein Zitat der Quell-Synthese. Die Seite setzt der Server, nicht das Modell. */
+export interface SynthesisQuote {
+  quote: string
+  /** Gesicherte Druckseite, z. B. "191" oder "414–415". */
+  page: string | null
+  /** Hinweis, wenn keine Druckseite sicher ist, z. B. "PDF-Blatt 3 …". */
+  page_hint: string | null
+  /** Typst-Locator, z. B. "S. 191". Null, wenn keine Druckseite sicher ist. */
+  locator: string | null
+  quote_start: number
+  quote_end: number
+}
+
+/** Zusammenfassung plus Zitate einer Quelle, für Human Desk, Dossier und Bericht. */
+export interface SourceSynthesis {
+  source_id: string
+  project_id: string
+  summary: string
+  quotes: SynthesisQuote[]
+  updated_at: string
+  updated_by: string
+}
+
 export function sourceSubQuestionIds(
   source: Pick<Source, 'sub_question_id' | 'sub_question_ids'>
 ): string[] {
@@ -858,6 +881,8 @@ export interface ProjectState {
   lane_notes: LaneNote[]
   /** Offene und erledigte DOI-Vorschläge. Übernehmen nur in der UI. */
   biblio_suggestions: BiblioSuggestion[]
+  /** Synthese je Quelle: Zusammenfassung und Zitate mit Seite. Leer, bis der Volltext gelesen ist. */
+  syntheses: SourceSynthesis[]
 }
 
 /** Arbeitsnotiz einer Teilfrage. Kein Beleg. */

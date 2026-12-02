@@ -17,6 +17,7 @@ import {
   type Source,
   type StudyDesign,
 } from '../../../../shared/types'
+import { documentHasFullText, synthesisForSource } from '../../../../shared/source-synthesis'
 import { Badge, Button, EmptyState, Icon, quoteBadge, statusBadge } from '../../components/ui'
 import DocumentReader from '../DocumentReader'
 
@@ -104,99 +105,6 @@ function authorsLine(authors: string[] | null | undefined): string | null {
   return authors.map((a) => formatCreatorDisplay(a)).join(', ')
 }
 
-function LaneNotes({
-  state,
-  lane,
-  onReload,
-}: {
-  state: ProjectState
-  lane: string
-  onReload: () => void
-}) {
-  const editing = lane !== 'all'
-  const question = state.subQuestions.find((sq) => sq.id === lane)?.question ?? ''
-  const saved = lane === 'none'
-    ? state.project_notes
-    : lane === 'all'
-      ? ''
-      : (state.lane_notes.find((note) => note.sub_question_id === lane)?.markdown ?? '')
-  const [draft, setDraft] = useState(saved)
-  const [dirty, setDirty] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!dirty) setDraft(saved)
-  }, [saved, dirty])
-
-  const save = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      await window.api.writeProjectNotes(state.project.id, draft, lane === 'none' ? null : lane)
-      setDirty(false)
-      onReload()
-    } catch (err) {
-      setError(String(err instanceof Error ? err.message : err).replace(/^Error:\s*/, ''))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const title = lane === 'all' ? 'Notizen aller Teilfragen' : lane === 'none' ? 'Notizen ohne Teilfrage' : 'Notizen dieser Teilfrage'
-  const filled = state.subQuestions
-    .map((sq) => ({ sq, markdown: state.lane_notes.find((note) => note.sub_question_id === sq.id)?.markdown ?? '' }))
-    .filter((item) => item.markdown.trim().length > 0)
-
-  return (
-    <div className="shrink-0 border-b border-hairline bg-bg px-5 py-3">
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">{title}</div>
-      {lane !== 'all' && question && <p className="mb-2 text-xs text-secondary">{question}</p>}
-      <p className="mb-2 text-[12px] leading-relaxed text-muted">
-        Arbeitsgedächtnis der KI für diesen Untertab. Kein Beleg. Du kannst den Text kürzen.
-      </p>
-      {editing ? (
-        <>
-          <textarea
-            className="field max-h-40 min-h-[6rem] w-full font-sans text-sm leading-relaxed"
-            value={draft}
-            placeholder="Noch keine Notizen."
-            onChange={(e) => {
-              setDraft(e.target.value)
-              setDirty(true)
-            }}
-          />
-          <div className="mt-2 flex items-center gap-2">
-            <Button variant="primary" disabled={busy || !dirty} onClick={() => void save()}>
-              Speichern
-            </Button>
-            {dirty && <span className="text-xs text-muted">ungespeichert</span>}
-          </div>
-          {error && <p className="mt-2 text-xs text-warn">{error}</p>}
-        </>
-      ) : (
-        <div className="max-h-48 space-y-3 overflow-y-auto">
-          {state.project_notes.trim().length > 0 && (
-            <section>
-              <div className="mb-1 text-xs font-medium text-secondary">Ohne Teilfrage</div>
-              <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-fg">{state.project_notes}</pre>
-            </section>
-          )}
-          {filled.map((item) => (
-            <section key={item.sq.id}>
-              <div className="mb-1 text-xs font-medium text-secondary">{item.sq.question}</div>
-              <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-fg">{item.markdown}</pre>
-            </section>
-          ))}
-          {state.project_notes.trim().length === 0 && filled.length === 0 && (
-            <p className="text-sm text-muted">Noch keine Notizen. Im Untertab einer Teilfrage schreibt die KI ihre.</p>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function sourceAuthors(source: Source): string | null {
   if (!source.authors_json) return null
   try {
@@ -231,6 +139,7 @@ export default function DeskTab({
   const [zoteroNote, setZoteroNote] = useState<string | null>(null)
 
   useEffect(() => {
+    if (surface === 'agent') return
     if (!focus?.sourceId && !focus?.documentId) return
     const hit = findDeskFolder(folders, focus)
     if (hit) {
@@ -243,7 +152,7 @@ export default function DeskTab({
       }
     }
     onFocusConsumed?.()
-  }, [focus, folders, onFocusConsumed])
+  }, [focus, folders, onFocusConsumed, surface])
 
   const counts = useMemo(() => {
     const c = { open: 0, accepted: 0, rejected: 0 }
@@ -269,7 +178,11 @@ export default function DeskTab({
   const likely = surface === 'human' ? folders.filter((folder) => folder.section === 'likely') : []
   const visible = (filter === 'all' ? laned : laned.filter((f) => f.pile === filter)).filter((folder) => folder.section !== 'likely')
   const selected = folders.find((f) => f.id === selectedId) ?? null
-  const backLabel = surface === 'human' ? 'Human Desk' : 'Agent-Desk'
+  const backLabel = 'Human Desk'
+
+  if (surface === 'agent') {
+    return <AgentDeskList state={state} folders={folders} focus={focus} onFocusConsumed={onFocusConsumed} />
+  }
 
   if (visible.length === 0 && likely.length === 0 && lanes.length === 0 && folders.length === 0) {
     return surface === 'human' ? (
@@ -404,18 +317,12 @@ export default function DeskTab({
         )}
       </div>
       {zoteroNote && <p className="shrink-0 border-b border-hairline px-5 py-2 text-[12px] leading-relaxed text-muted">{zoteroNote}</p>}
-      {surface === 'agent' && (
-        <p className="shrink-0 border-b border-hairline px-5 py-2 text-[12px] leading-relaxed text-muted">
-          Nur zum Zuschauen, während die KI sucht und liest. Übernehmen passiert auf dem Human Desk.
-        </p>
-      )}
-      {surface === 'agent' && lanes.length > 0 && <LaneNotes key={lane} state={state} lane={lane} onReload={onReload} />}
       <div className="min-h-0 flex-1 overflow-y-auto bg-desk p-5">
         {likely.length > 0 && (
           <section className="mb-6">
             <h3 className="text-sm font-semibold text-fg">Vermutlich sinnvoll</h3>
             <p className="mb-3 mt-1 max-w-2xl text-[12px] leading-relaxed text-muted">
-              Oft referenziert, noch ohne Volltext. Such den Text selbst und leg die PDF auf genau dieses Werk. Danach liest die KI und du übernimmst wie jede andere Quelle.
+              Oft referenziert, noch ohne Volltext. Such den Text selbst und leg die PDF auf genau dieses Werk. Danach liest die KI und du übernimmst wie jede andere Quelle. Die Synthese — Zusammenfassung und Zitate mit Seite — entsteht erst, wenn der Volltext da ist.
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {likely.map((folder) => (
@@ -485,10 +392,14 @@ export default function DeskTab({
                     {folder.source?.sample_size != null && (
                       <Badge tone="slate">N={folder.source.sample_size.toLocaleString('de-DE')}</Badge>
                     )}
-                    {surface === 'agent' && (
-                      <Badge tone="slate">{folder.documentId ? 'gelesen' : 'Treffer'}</Badge>
-                    )}
                     {pendingBiblio(state, folder.source?.id) && <Badge tone="sky">DOI-Vorschlag</Badge>}
+                    {folder.source && synthesisForSource(state, folder.source.id) && <Badge tone="emerald">Synthese</Badge>}
+                    {folder.source &&
+                      !documentHasFullText(
+                        folder.source.document_id
+                          ? state.documents.find((doc) => doc.id === folder.source?.document_id)
+                          : undefined
+                      ) && <Badge tone="slate">Synthese nach Volltext</Badge>}
                     {pileBadge(folder.pile, surface)}
                   </div>
                 </div>
@@ -590,7 +501,7 @@ function FolderOpen({
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{folder.title}</h2>
         {folder.section === 'likely' ? <Badge tone="amber">Volltext fehlt</Badge> : pileBadge(folder.pile, surface)}
       </div>
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside className="flex w-[min(380px,42%)] shrink-0 flex-col overflow-y-auto border-r border-hairline p-4">
           <div className="mb-3 flex flex-wrap gap-1.5">
             {(source?.is_retracted === 1 || candidate?.is_retracted) && (
@@ -684,6 +595,7 @@ function FolderOpen({
               <Field label="Warum relevant">{source.reason}</Field>
               <Field label="Einschätzung">{source.extraction}</Field>
               <Field label="Beitrag">{source.contribution}</Field>
+              {!watchOnly && <SynthesisBlock source={source} state={state} />}
               {carrier && (
                 <Field label="Träger">
                   {`${carrier.display_name || carrier.registrable_domain} · ${carrier.carrier_kind}`}
@@ -839,7 +751,7 @@ function FolderOpen({
             )}
           </div>
         </aside>
-        <section className="flex min-w-0 flex-1 flex-col">
+        <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {meta && full ? (
             <DocumentReader
               meta={meta}
@@ -1156,6 +1068,191 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
     <div className="mb-3 text-sm">
       <div className="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">{label}</div>
       <div className="leading-relaxed">{children}</div>
+    </div>
+  )
+}
+
+function AgentDeskList({
+  state,
+  folders,
+  focus,
+  onFocusConsumed,
+}: {
+  state: ProjectState
+  folders: DeskFolder[]
+  focus?: DeskFocus | null
+  onFocusConsumed?: () => void
+}) {
+  const [filter, setFilter] = useState<DeskPile | 'all'>('open')
+  const [lane, setLane] = useState('all')
+  const [highlightId, setHighlightId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!focus?.sourceId && !focus?.documentId) return
+    const hit = findDeskFolder(folders, focus)
+    if (hit) {
+      setHighlightId(hit.id)
+      setFilter('all')
+      const laneId = agentDeskLaneId(hit, state)
+      setLane(laneId ?? 'none')
+    }
+    onFocusConsumed?.()
+  }, [focus, folders, onFocusConsumed, state])
+
+  const counts = useMemo(() => {
+    const c = { open: 0, accepted: 0, rejected: 0 }
+    for (const folder of folders) c[folder.pile] += 1
+    return c
+  }, [folders])
+
+  const lanes = useMemo(() => {
+    if (state.subQuestions.length === 0) return []
+    return state.subQuestions.map((sq) => ({
+      id: sq.id,
+      label: sq.question.length > 48 ? `${sq.question.slice(0, 48)}…` : sq.question,
+      count: folders.filter((folder) => agentDeskLaneId(folder, state) === sq.id).length,
+    }))
+  }, [folders, state])
+
+  const laned =
+    lane === 'all'
+      ? folders
+      : folders.filter((folder) => (lane === 'none' ? agentDeskLaneId(folder, state) === null : agentDeskLaneId(folder, state) === lane))
+  const visible = filter === 'all' ? laned : laned.filter((folder) => folder.pile === filter)
+
+  if (folders.length === 0) {
+    return (
+      <EmptyState
+        icon="visibility"
+        title="Die KI arbeitet noch nicht sichtbar"
+        hint="Gefundene Quellen erscheinen hier als Liste, während die KI sucht. Übernehmen bleibt auf dem Human Desk."
+      />
+    )
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-sidebar/60 px-5 py-2.5">
+        <div className="inline-flex gap-0.5 rounded-[9px] bg-[#e9eaee] p-[3px]">
+          {AGENT_FILTERS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setFilter(item.id)}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-xs transition-all ${
+                filter === item.id
+                  ? 'bg-bg font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                  : 'font-medium text-secondary hover:text-fg'
+              }`}
+            >
+              {item.label}
+              {item.id !== 'all' && counts[item.id] > 0 && <Badge tone={item.id === 'open' ? 'amber' : 'slate'}>{counts[item.id]}</Badge>}
+            </button>
+          ))}
+        </div>
+        {lanes.length > 0 && (
+          <div className="flex max-w-full gap-1 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setLane('all')}
+              className={`shrink-0 cursor-pointer rounded-[8px] px-2.5 py-1 text-xs ${lane === 'all' ? 'bg-accent-soft font-semibold text-accent' : 'text-secondary hover:text-fg'}`}
+            >
+              Alle
+            </button>
+            {lanes.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() => setLane(item.id)}
+                className={`shrink-0 cursor-pointer rounded-[8px] px-2.5 py-1 text-xs ${lane === item.id ? 'bg-accent-soft font-semibold text-accent' : 'text-secondary hover:text-fg'}`}
+              >
+                {item.label}
+                {item.count > 0 ? <span className="ml-1 text-muted">{item.count}</span> : null}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setLane('none')}
+              className={`shrink-0 cursor-pointer rounded-[8px] px-2.5 py-1 text-xs ${lane === 'none' ? 'bg-accent-soft font-semibold text-accent' : 'text-secondary hover:text-fg'}`}
+            >
+              Ohne Teilfrage
+            </button>
+          </div>
+        )}
+      </div>
+      <p className="shrink-0 border-b border-hairline px-5 py-2 text-[12px] leading-relaxed text-muted">
+        Gefundene Quellen, nur als Liste. Kein weiterer Aufbau. Übernehmen bleibt auf dem Human Desk.
+      </p>
+      <ul className="min-h-0 flex-1 overflow-y-auto">
+        {visible.length === 0 ? (
+          <li className="px-5 py-8 text-sm text-muted">Keine Treffer in diesem Filter.</li>
+        ) : (
+          visible.map((folder) => (
+            <li
+              key={folder.id}
+              className={`flex items-start gap-3 border-b border-hairline px-5 py-3 ${
+                highlightId === folder.id ? 'bg-accent-soft' : 'bg-bg'
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium leading-snug">{folder.title}</div>
+                <div className="mt-0.5 truncate text-xs text-muted">
+                  {folder.year ? `${folder.year} · ` : ''}
+                  {folder.origin}
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                {(folder.source?.is_retracted === 1 || folder.candidate?.is_retracted) && (
+                  <Badge tone="red">zurückgezogen</Badge>
+                )}
+                <Badge tone="slate">{folder.documentId ? 'gelesen' : 'Treffer'}</Badge>
+                {pileBadge(folder.pile, 'agent')}
+              </div>
+            </li>
+          ))
+        )}
+      </ul>
+    </div>
+  )
+}
+
+function SynthesisBlock({ source, state }: { source: Source; state: ProjectState }) {
+  const doc = source.document_id ? state.documents.find((item) => item.id === source.document_id) : undefined
+  const synthesis = synthesisForSource(state, source.id)
+  const hasText = documentHasFullText(doc)
+  return (
+    <div className="mb-3 border border-hairline p-3">
+      <div className="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">Synthese</div>
+      {!hasText && (
+        <p className="text-[12px] leading-relaxed text-muted">
+          Noch kein Volltext. Zusammenfassung und Zitate mit Seite entstehen erst, nachdem du ein PDF oder einen Text auf dieses Werk gelegt hast.
+        </p>
+      )}
+      {hasText && !synthesis && (
+        <p className="text-[12px] leading-relaxed text-muted">
+          Volltext liegt vor. Die KI schreibt die Zusammenfassung und die Zitate zur Forschungsfrage, sobald sie den Text gelesen hat.
+        </p>
+      )}
+      {synthesis && (
+        <>
+          <p className="text-sm leading-relaxed">{synthesis.summary}</p>
+          <ul className="mt-2 space-y-2">
+            {synthesis.quotes.map((quote, index) => {
+              const cite =
+                quote.locator && source.citekey
+                  ? `@${source.citekey}[${quote.locator}]`
+                  : quote.locator || quote.page_hint || 'ohne Seite'
+              return (
+                <li key={`${quote.quote_start}-${index}`} className="border-l-4 border-accent bg-accent-soft/60 px-3 py-2 text-[13px]">
+                  <div className="mb-1 font-mono text-[11px] text-accent">{cite}</div>
+                  „{quote.quote}“
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
     </div>
   )
 }

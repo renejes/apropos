@@ -79,6 +79,7 @@ const PHASE_TOOLS: Record<EnginePhase, string[]> = {
     'append_project_notes',
     'search_biblio',
     'propose_biblio',
+    'set_source_synthesis',
   ],
 }
 

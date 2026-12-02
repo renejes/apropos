@@ -36,7 +36,7 @@ const STARTERS = [
   {
     id: 'report',
     label: 'Bericht erstellen',
-    text: 'Schreibe jetzt einen Bericht nur aus Quellen mit review_status human_signed (übernommene Ordner auf dem Human Desk). Zitiere mit [@citekey] oder [S#]. Offene Ordner nicht zitieren — wenn noch keine übernommenen da sind, nenne die offenen und lege keinen Bericht an. add_report_version. Keine Fakten aus dem Gedächtnis.',
+    text: 'Lege für jede übernommene Quelle mit Volltext set_source_synthesis an: Zusammenfassung zur Forschungsfrage und Zitate nur als Anker im gespeicherten Text. Ohne Volltext keine Synthese. Der Bericht entsteht aus diesen Zusammenfassungen und Zitaten. add_report_version nur aus human_signed und nur mit diesen Zitaten. Offene Ordner nicht zitieren.',
   },
 ] as const
 

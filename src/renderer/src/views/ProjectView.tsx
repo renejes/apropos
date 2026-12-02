@@ -6,22 +6,26 @@ import AgentChat from './AgentChat'
 import NotebookView from './NotebookView'
 import DeskTab, { type DeskFocus } from './tabs/DeskTab'
 import PlanTab from './tabs/PlanTab'
-import ClaimsTab from './tabs/ClaimsTab'
-import MapTab from './tabs/MapTab'
 import CarriersTab from './tabs/CarriersTab'
 import ReportsTab from './tabs/ReportsTab'
 import ExportDialog from './ExportDialog'
 
-type PaneId = 'plan' | 'agent' | 'desk' | 'claims' | 'map' | 'carriers' | 'report'
+type PaneId = 'plan' | 'agent' | 'desk' | 'carriers' | 'report'
 
 export default function ProjectView({
   projectId,
   onChanged,
   onOpenProject,
+  showChat,
+  showDesk,
+  onRevealDesk,
 }: {
   projectId: string
   onChanged: () => void
   onOpenProject?: (id: string) => void
+  showChat: boolean
+  showDesk: boolean
+  onRevealDesk?: () => void
 }) {
   const [state, setState] = useState<ProjectState | null>(null)
   const [pane, setPane] = useState<PaneId>('plan')
@@ -30,6 +34,7 @@ export default function ProjectView({
   const [deskFocus, setDeskFocus] = useState<DeskFocus | null>(null)
 
   const openDocument = (documentId: string, start?: number, end?: number, snapshot: ProjectState | null = state) => {
+    onRevealDesk?.()
     setDeskFocus({ documentId, start, end })
     setPane(snapshot && deskSurfaceForFocus(snapshot, { documentId }) === 'human' ? 'desk' : 'agent')
   }
@@ -144,7 +149,10 @@ export default function ProjectView({
             {deskCounts.humanOpen > 0 && (
               <button
                 type="button"
-                onClick={() => setPane('desk')}
+                onClick={() => {
+                  onRevealDesk?.()
+                  setPane('desk')
+                }}
                 className="cursor-pointer rounded-full border border-accent-border bg-accent-soft px-2.5 py-0.5 font-medium text-accent transition-colors hover:bg-accent hover:text-white"
               >
                 Human Desk · {deskCounts.humanOpen} offen
@@ -153,10 +161,13 @@ export default function ProjectView({
             {deskCounts.agentOpen > 0 && (
               <button
                 type="button"
-                onClick={() => setPane('agent')}
+                onClick={() => {
+                  onRevealDesk?.()
+                  setPane('agent')
+                }}
                 className="cursor-pointer rounded-full border border-line bg-bg px-2.5 py-0.5 font-medium text-secondary transition-colors hover:border-accent-border hover:text-accent"
               >
-                Agent-Desk · {deskCounts.agentOpen} in Arbeit
+                AI Desk · {deskCounts.agentOpen} in Arbeit
               </button>
             )}
           </div>
@@ -176,7 +187,12 @@ export default function ProjectView({
       )}
 
       <div className="flex min-h-0 flex-1">
-        <div className="flex w-[42%] min-w-[300px] max-w-[560px] shrink-0 flex-col border-r border-line bg-bg">
+        {showChat && (
+        <div
+          className={`flex shrink-0 flex-col border-r border-line bg-bg ${
+            showDesk ? 'w-[42%] min-w-[300px] max-w-[560px]' : 'min-w-0 flex-1'
+          }`}
+        >
           <AgentChat
             projectId={projectId}
             onRunEnd={() => void reload()}
@@ -193,7 +209,9 @@ export default function ProjectView({
             }}
           />
         </div>
+        )}
 
+        {showDesk && (
         <div className="flex min-w-0 flex-1 flex-col bg-desk">
           <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-bg px-4">
             <button
@@ -213,7 +231,7 @@ export default function ProjectView({
                 pane === 'agent' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
               }`}
             >
-              Agent-Desk
+              AI Desk
               {deskCounts.agentOpen > 0 && <Badge tone="slate">{deskCounts.agentOpen}</Badge>}
             </button>
             <button
@@ -225,26 +243,6 @@ export default function ProjectView({
             >
               Human Desk
               {deskCounts.humanOpen > 0 && <Badge tone="amber">{deskCounts.humanOpen}</Badge>}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPane('claims')}
-              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
-                pane === 'claims' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
-              }`}
-            >
-              Synthese
-              {state.claims.length > 0 && <Badge tone="slate">{state.claims.length}</Badge>}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPane('map')}
-              className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
-                pane === 'map' ? 'border-accent font-semibold text-accent' : 'border-transparent font-medium text-secondary hover:text-fg'
-              }`}
-            >
-              Karte
-              {state.marks.length > 0 && <Badge tone="amber">{state.marks.length}</Badge>}
             </button>
             <button
               type="button"
@@ -269,9 +267,7 @@ export default function ProjectView({
           </nav>
           <div
             className={`min-h-0 flex-1 ${
-              pane === 'report' || pane === 'claims' || pane === 'map' || pane === 'carriers'
-                ? 'overflow-y-auto p-6'
-                : 'overflow-hidden bg-bg'
+              pane === 'report' || pane === 'carriers' ? 'overflow-y-auto p-6' : 'overflow-hidden bg-bg'
             }`}
           >
             {pane === 'plan' && (
@@ -283,7 +279,6 @@ export default function ProjectView({
                   setDeskFocus({ sourceId })
                   setPane('desk')
                 }}
-                onOpenClaim={() => setPane('claims')}
               />
             )}
             {pane === 'agent' && (
@@ -304,29 +299,16 @@ export default function ProjectView({
                 onFocusConsumed={() => setDeskFocus(null)}
               />
             )}
-            {pane === 'claims' && (
-              <ClaimsTab
-                state={state}
-                onOpenSource={(sourceId, range) => {
-                  setDeskFocus({ sourceId, start: range?.start, end: range?.end })
-                  setPane('desk')
-                }}
-              />
-            )}
-            {pane === 'map' && (
-              <MapTab
-                state={state}
-                onReload={reload}
-                onOpenSource={(sourceId) => {
-                  setDeskFocus({ sourceId })
-                  setPane('desk')
-                }}
-              />
-            )}
             {pane === 'carriers' && <CarriersTab state={state} onReload={reload} />}
             {pane === 'report' && <ReportsTab state={state} onReload={reload} />}
           </div>
         </div>
+        )}
+        {!showChat && !showDesk && (
+          <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted">
+            Chat und Desk sind ausgeblendet. Über die Schalter oben holst du eine Fläche zurück.
+          </div>
+        )}
       </div>
     </div>
   )

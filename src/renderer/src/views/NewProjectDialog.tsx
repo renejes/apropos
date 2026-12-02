@@ -65,7 +65,7 @@ export default function NewProjectDialog({ onClose, onCreated }: { onClose: () =
           <KindCard
             active={kind === 'research'}
             title="Research"
-            hint="Brief, Quellen mit Offset-Zwang, Karte, Bericht, Sign-off."
+            hint="Brief, Quellen mit Offset-Zwang, Synthese je Quelle, Bericht, Sign-off."
             onClick={() => setKind('research')}
           />
           <KindCard

@@ -6,6 +6,11 @@ export function notifyOpenManual(): void {
   win?.webContents.send('ui:openManual')
 }
 
+function notifyTogglePane(pane: 'sidebar' | 'chat' | 'desk'): void {
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  win?.webContents.send('ui:togglePane', pane)
+}
+
 export function buildAppMenu(): Menu {
   const isMac = process.platform === 'darwin'
   const openManual: Electron.MenuItemConstructorOptions = {
@@ -37,7 +42,35 @@ export function buildAppMenu(): Menu {
       : []),
     { role: 'fileMenu' },
     { role: 'editMenu' },
-    { role: 'viewMenu' },
+    {
+      label: 'Darstellung',
+      submenu: [
+        {
+          label: 'Seitenleiste ein-/ausblenden',
+          accelerator: 'CmdOrCtrl+Alt+B',
+          click: () => notifyTogglePane('sidebar'),
+        },
+        {
+          label: 'Chat ein-/ausblenden',
+          accelerator: 'CmdOrCtrl+J',
+          click: () => notifyTogglePane('chat'),
+        },
+        {
+          label: 'Desk ein-/ausblenden',
+          accelerator: 'CmdOrCtrl+Alt+D',
+          click: () => notifyTogglePane('desk'),
+        },
+        { type: 'separator' },
+        { role: 'reload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
     { role: 'windowMenu' },
     {
       label: 'Manual',

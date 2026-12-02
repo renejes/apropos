@@ -23,6 +23,8 @@ import type {
   Review,
   ReviewStatus,
   Source,
+  SourceSynthesis,
+  SynthesisQuote,
   StudyDesign,
   PeerReviewStatus,
   SupportType,
@@ -2375,6 +2377,47 @@ export class Repo {
     return all.filter((row) => needle === row.domain || needle.endsWith(`.${row.domain}`) || row.domain.endsWith(`.${needle}`))
   }
 
+  // ---------- Synthese je Quelle (v26) ----------
+  upsertSourceSynthesis(input: {
+    source_id: string
+    project_id: string
+    summary: string
+    quotes: SynthesisQuote[]
+    actor: string
+  }): SourceSynthesis {
+    const now = nowIso()
+    this.db
+      .prepare(
+        `INSERT INTO source_syntheses (source_id, project_id, summary, quotes_json, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(source_id) DO UPDATE SET
+           summary = excluded.summary,
+           quotes_json = excluded.quotes_json,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by`
+      )
+      .run(input.source_id, input.project_id, input.summary, JSON.stringify(input.quotes), now, input.actor)
+    this.logEvent(input.project_id, input.actor, 'source.synthesis', {
+      source_id: input.source_id,
+      quotes: input.quotes.length,
+    })
+    return this.getSourceSynthesis(input.source_id)!
+  }
+
+  getSourceSynthesis(sourceId: string): SourceSynthesis | undefined {
+    const row = this.db.prepare(`SELECT * FROM source_syntheses WHERE source_id = ?`).get(sourceId) as
+      | SynthesisRow
+      | undefined
+    return row ? mapSynthesis(row) : undefined
+  }
+
+  listSourceSyntheses(projectId: string): SourceSynthesis[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM source_syntheses WHERE project_id = ? ORDER BY updated_at ASC`)
+      .all(projectId) as SynthesisRow[]
+    return rows.map(mapSynthesis)
+  }
+
   // ---------- Aggregat ----------
   getProjectState(projectId: string): ProjectState {
     const project = this.getProject(projectId)
@@ -2411,6 +2454,7 @@ export class Repo {
       project_notes: '',
       lane_notes: [],
       biblio_suggestions: this.listBiblioSuggestions(projectId),
+      syntheses: this.listSourceSyntheses(projectId),
     }
   }
 
@@ -3038,5 +3082,51 @@ function mapBrief(row: BriefRow): ResearchBrief {
     created_by: row.created_by,
     adopted_at: row.adopted_at,
     adopted_by: row.adopted_by,
+  }
+}
+
+type SynthesisRow = {
+  source_id: string
+  project_id: string
+  summary: string
+  quotes_json: string
+  updated_at: string
+  updated_by: string
+}
+
+function mapSynthesis(row: SynthesisRow): SourceSynthesis {
+  return {
+    source_id: row.source_id,
+    project_id: row.project_id,
+    summary: row.summary,
+    quotes: parseSynthesisQuotes(row.quotes_json),
+    updated_at: row.updated_at,
+    updated_by: row.updated_by,
+  }
+}
+
+function parseSynthesisQuotes(raw: string): SynthesisQuote[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const quotes: SynthesisQuote[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const quote = item as Partial<SynthesisQuote>
+      if (typeof quote.quote !== 'string' || typeof quote.quote_start !== 'number' || typeof quote.quote_end !== 'number') {
+        continue
+      }
+      quotes.push({
+        quote: quote.quote,
+        page: typeof quote.page === 'string' ? quote.page : null,
+        page_hint: typeof quote.page_hint === 'string' ? quote.page_hint : null,
+        locator: typeof quote.locator === 'string' ? quote.locator : null,
+        quote_start: quote.quote_start,
+        quote_end: quote.quote_end,
+      })
+    }
+    return quotes
+  } catch {
+    return []
   }
 }

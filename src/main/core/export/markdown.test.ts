@@ -47,6 +47,7 @@ function state(over: Partial<ProjectState> = {}): ProjectState {
     project_notes: over.project_notes ?? '',
     lane_notes: over.lane_notes ?? [],
     biblio_suggestions: over.biblio_suggestions ?? [],
+    syntheses: over.syntheses ?? [],
   }
 }
 

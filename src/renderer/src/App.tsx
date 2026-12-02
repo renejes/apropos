@@ -7,6 +7,27 @@ import SettingsView from './views/SettingsView'
 import NewProjectDialog from './views/NewProjectDialog'
 import ManualDialog from './views/ManualDialog'
 
+type PaneKey = 'sidebar' | 'chat' | 'desk'
+
+type Panes = Record<PaneKey, boolean>
+
+const PANE_STORAGE = 'apropos.panes'
+
+function loadPanes(): Panes {
+  try {
+    const raw = localStorage.getItem(PANE_STORAGE)
+    if (!raw) return { sidebar: true, chat: true, desk: true }
+    const parsed = JSON.parse(raw) as Partial<Panes>
+    return {
+      sidebar: parsed.sidebar !== false,
+      chat: parsed.chat !== false,
+      desk: parsed.desk !== false,
+    }
+  } catch {
+    return { sidebar: true, chat: true, desk: true }
+  }
+}
+
 export default function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -17,6 +38,24 @@ export default function App() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [mcpRunning, setMcpRunning] = useState<boolean | null>(null)
   const [showManual, setShowManual] = useState(false)
+  const [panes, setPanes] = useState<Panes>(loadPanes)
+
+  const togglePane = useCallback((pane: PaneKey) => {
+    setPanes((current) => {
+      const next = { ...current, [pane]: !current[pane] }
+      localStorage.setItem(PANE_STORAGE, JSON.stringify(next))
+      return next
+    })
+  }, [])
+
+  const revealDesk = useCallback(() => {
+    setPanes((current) => {
+      if (current.desk) return current
+      const next = { ...current, desk: true }
+      localStorage.setItem(PANE_STORAGE, JSON.stringify(next))
+      return next
+    })
+  }, [])
 
   const refresh = useCallback(async () => {
     const list = await window.api.listProjects()
@@ -38,6 +77,32 @@ export default function App() {
   }, [])
 
   useEffect(() => window.api.onOpenManual(() => setShowManual(true)), [])
+
+  useEffect(() => window.api.onTogglePane((pane) => togglePane(pane)), [togglePane])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      const mod = event.metaKey || event.ctrlKey
+      if (!mod) return
+      if (event.altKey && (event.key === 'b' || event.key === 'B')) {
+        event.preventDefault()
+        togglePane('sidebar')
+        return
+      }
+      if (!event.shiftKey && !event.altKey && (event.key === 'j' || event.key === 'J')) {
+        event.preventDefault()
+        togglePane('chat')
+        return
+      }
+      if (event.altKey && (event.key === 'd' || event.key === 'D')) {
+        event.preventDefault()
+        togglePane('desk')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [togglePane])
 
   const confirmDelete = async () => {
     if (!deleteTarget) return
@@ -67,6 +132,7 @@ export default function App() {
 
   return (
     <div className="flex h-full bg-desk text-fg">
+      {panes.sidebar && (
       <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-sidebar">
         <div className="flex items-center gap-2.5 border-b border-line px-4 py-3.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-accent text-white shadow-[0_2px_6px_rgba(2,132,199,0.28)]">
@@ -176,19 +242,35 @@ export default function App() {
           </button>
         </div>
       </aside>
+      )}
 
-      <main className="min-w-0 flex-1 overflow-hidden bg-bg">
-        {view === 'settings' ? (
-          <SettingsView onSeeded={refresh} />
-        ) : selectedId ? (
-          <ProjectView key={selectedId} projectId={selectedId} onChanged={refresh} onOpenProject={(id) => setSelectedId(id)} />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 bg-desk text-muted">
-            <p className="max-w-md text-center text-sm text-secondary">
-              Wähle links ein Projekt. Research läuft im Agent-Chat — Notebook über Quellen und Notizen.
-            </p>
-          </div>
-        )}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-bg">
+        <div className="flex shrink-0 items-center gap-1 border-b border-line bg-sidebar px-2 py-1">
+          <PaneToggle label="Seitenleiste" icon="panel_left" pressed={panes.sidebar} shortcut="⌘⌥B" onClick={() => togglePane('sidebar')} />
+          <PaneToggle label="Chat" icon="forum" pressed={panes.chat} shortcut="⌘J" onClick={() => togglePane('chat')} />
+          <PaneToggle label="Desk" icon="panel_right" pressed={panes.desk} shortcut="⌘⌥D" onClick={() => togglePane('desk')} />
+        </div>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {view === 'settings' ? (
+            <SettingsView onSeeded={refresh} />
+          ) : selectedId ? (
+            <ProjectView
+              key={selectedId}
+              projectId={selectedId}
+              onChanged={refresh}
+              showChat={panes.chat}
+              showDesk={panes.desk}
+              onRevealDesk={revealDesk}
+              onOpenProject={(id) => setSelectedId(id)}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 bg-desk text-muted">
+              <p className="max-w-md text-center text-sm text-secondary">
+                Wähle links ein Projekt. Research läuft im Agent-Chat — Notebook über Quellen und Notizen.
+              </p>
+            </div>
+          )}
+        </div>
       </main>
 
       {showManual && <ManualDialog onClose={() => setShowManual(false)} />}
@@ -245,5 +327,34 @@ export default function App() {
         </div>
       )}
     </div>
+  )
+}
+
+function PaneToggle({
+  label,
+  icon,
+  pressed,
+  shortcut,
+  onClick,
+}: {
+  label: string
+  icon: string
+  pressed: boolean
+  shortcut: string
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      title={pressed ? `${label} ausblenden (${shortcut})` : `${label} einblenden (${shortcut})`}
+      onClick={onClick}
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-[12px] font-medium transition-colors ${
+        pressed ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-bg hover:text-fg'
+      }`}
+    >
+      <Icon name={icon} className="!text-[14px]" />
+      {label}
+    </button>
   )
 }

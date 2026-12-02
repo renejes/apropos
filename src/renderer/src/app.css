@@ -151,6 +151,14 @@ input[type='radio'] {
   background: transparent;
 }
 
+/* Lesefläche im Ordner: Höhe begrenzen, sonst wächst der Text mit und es gibt nichts zu scrollen. */
+.reader-scroll {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: scroll;
+}
+
 /* PDF.js TextLayer für direktes Markieren & Belegen im PDF-Viewer */
 .pdf-text-layer {
   position: absolute;

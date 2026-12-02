@@ -54,6 +54,7 @@ import { exportBibliography, exportRis, proposeBiblio, searchBiblioForSource } f
 import { writeWritingPack } from '../core/export/writing-pack'
 import { writeEasyWriting } from '../core/export/easy-writing'
 import { autoSyncLinkedPenwright, syncToPenwright } from '../core/export/penwright'
+import { setSourceSynthesis } from '../core/services/source-synthesis'
 import type { Source } from '../../shared/types'
 import { createNote, updateNote } from '../core/services/notes'
 import { listArtifacts } from '../core/services/artifacts'
@@ -1432,13 +1433,53 @@ export function buildMcpServer(deps: McpDeps): McpServer {
 
   defineTool(
     server,
+    'set_source_synthesis',
+    {
+      title: 'Synthese einer Quelle',
+      description:
+        'Speichert die Synthese EINER Quelle: Zusammenfassung zur Forschungsfrage plus 1–6 Zitate aus dem gespeicherten Volltext. ' +
+        'Der Server schneidet die Zitate und setzt die Seite. Ohne Volltext abgelehnt — erst nachdem der Mensch PDF oder Text nachgelegt hat. ' +
+        'Ersetzt eine vorhandene Synthese dieser Quelle. Bericht und Dossier entstehen daraus und gehen an Penwright, sobald ein Projekt verknüpft ist.',
+      inputSchema: {
+        project_id: z.string(),
+        source_id: z.string().describe('source_id aus get_project_state. Keine Screening-Karte.'),
+        summary: z
+          .string()
+          .min(40)
+          .describe('Zusammenfassung dessen, was diese Quelle zur Forschungsfrage beiträgt. Keine Titelparaphrase.'),
+        quotes: z
+          .array(
+            z.object({
+              quote_start_anchor: z.string().min(6).optional().describe('Exakte erste Wörter des Satzes im gespeicherten Text'),
+              quote_end_anchor: z.string().min(1).optional().describe('Exakte letzte Wörter desselben Satzes'),
+              near_offset: z.number().int().min(0).optional(),
+              quote_start: z.number().int().min(0).optional(),
+              quote_end: z.number().int().min(1).optional(),
+            })
+          )
+          .min(1)
+          .max(6)
+          .describe('Zitate, die für die Forschungsfrage zählen. Nur Anker oder Offsets, kein abgetippter Wortlaut.'),
+      },
+    },
+    async (args) => {
+      try {
+        return ok(setSourceSynthesis(repo, args, actor()))
+      } catch (err) {
+        return failFrom(err)
+      }
+    }
+  )
+
+  defineTool(
+    server,
     'describe_evidence_map',
     {
       title: 'Evidenzkarte aus Ist-Daten',
       description:
         'Wenn der Mensch Visuals, eine Karte oder eine grafische Zusammenfassung will: DIESES Werkzeug zuerst aufrufen. ' +
         'Liefert nur vorhandene Teilfragen, Quellen und Aussagen — keine halluzinierten Knoten. ' +
-        'Der Mensch sieht dieselbe Live-Karte im Tab „Karte“. Für eine gespeicherte Aufbereitung: prepare_view.',
+        'In der Oberfläche gibt es keinen Tab Karte. Gefundene Quellen stehen als Liste auf dem AI Desk, die Synthese je Quelle auf dem Human Desk. Für eine gespeicherte Aufbereitung: prepare_view.',
       inputSchema: {
         project_id: z.string(),
         layout_kind: z.enum(['theme_clusters', 'argument_map']).optional().describe('Standard: theme_clusters'),
@@ -2422,7 +2463,7 @@ ${
    - should_continue=false → weiter zur Synthese; nimm das stop_reason in den Bericht auf.
    - Jederzeit get_coverage_gaps als Arbeitsliste. Das ist eine Zählung, kein Urteil — DEINE Einschätzung, ob die Recherche "reicht", zählt nicht.
 
-6. SYNTHESE: Verknüpfe jede zentrale Aussage per link_claim_to_source mit Quelle + wörtlicher Belegstelle — widersprechende Quellen ausdrücklich als support_type=contrasts. Lege den Bericht mit add_report_version nur aus human_signed-Quellen ab; Aussagen tragen [S#]/[@citekey]. Offene Ordner nennen und nicht zitieren. Der Server lehnt unsignierte Zitate und offene Coverage-Lücken ab. Nur wenn der Nutzer ausdrücklich einen Zwischenstand will: acknowledge_gaps=true mit ehrlicher gap_acknowledgement.
+6. SYNTHESE: Für jede Quelle mit Volltext set_source_synthesis — Zusammenfassung zur Forschungsfrage plus 1–6 Zitate als Anker im gespeicherten Text. Der Server setzt die Seite. Ohne Volltext (Hochschulbibliothek, Capture, „Vermutlich sinnvoll“) kein set_source_synthesis, bis der Mensch PDF oder Text nachgelegt hat und read_document Text liefert. Bericht und Dossier baut der Server aus diesen Zusammenfassungen und Zitaten und synchronisiert sie, sobald ein Penwright-Projekt verknüpft ist. link_claim_to_source bleibt für widersprechende Belege (support_type=contrasts). add_report_version nur aus human_signed und nur mit Zitaten, die in den Synthesen stehen. Offene Ordner nennen und nicht zitieren. Der Server lehnt unsignierte Zitate und offene Coverage-Lücken ab. Nur wenn der Nutzer ausdrücklich einen Zwischenstand will: acknowledge_gaps=true mit ehrlicher gap_acknowledgement. Es gibt keinen Tab Synthese und keinen Tab Karte.
 
 7. ABSCHLUSS: re_verify mit depth=deterministic aufrufen und das Ergebnis zusammenfassen. Protokolliere den Verlauf per add_chat_log. Weise den Nutzer darauf hin, dass (a) eine geblindete Verify-Session (Werkzeug start_verify_session in einer NEUEN Unterhaltung) und (b) sein menschlicher Sign-off in der App noch ausstehen.
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ProjectState } from '../../../../shared/types'
-import { Badge, Button, Card, EmptyState, Icon, fmtDate } from '../../components/ui'
+import { renderHandoverReport } from '../../../../shared/source-synthesis'
+import { Badge, Button, Card, Icon, fmtDate } from '../../components/ui'
 
 /**
  * Unveränderliche Berichtsversionen mit stabiler Snapshot-ID.
@@ -9,7 +10,8 @@ import { Badge, Button, Card, EmptyState, Icon, fmtDate } from '../../components
  */
 export default function ReportsTab({ state, onReload }: { state: ProjectState; onReload: () => void }) {
   const versions = [...state.reportVersions].reverse()
-  const [selectedId, setSelectedId] = useState<string | null>(versions[0]?.id ?? null)
+  const handover = renderHandoverReport(state)
+  const [selectedId, setSelectedId] = useState<string>('synthesis')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [summary, setSummary] = useState('')
@@ -18,9 +20,8 @@ export default function ReportsTab({ state, onReload }: { state: ProjectState; o
 
   // Erste per Poll eintreffende Version automatisch selektieren
   useEffect(() => {
-    if (versions.length > 0 && (!selectedId || !versions.some((v) => v.id === selectedId))) {
-      setSelectedId(versions[0].id)
-    }
+    if (selectedId === 'synthesis') return
+    if (!versions.some((v) => v.id === selectedId)) setSelectedId('synthesis')
   }, [versions, selectedId])
   const selected = versions.find((v) => v.id === selectedId) ?? null
 
@@ -42,7 +43,7 @@ export default function ReportsTab({ state, onReload }: { state: ProjectState; o
         summary.trim() || (parentId ? 'Menschliche Überarbeitung' : 'Von Hand begonnen')
       )
       setEditing(false)
-      setSelectedId(null) // Auto-Select springt auf die neue (jüngste) Version
+      setSelectedId('synthesis')
       onReload()
     } finally {
       setBusy(false)
@@ -90,26 +91,17 @@ export default function ReportsTab({ state, onReload }: { state: ProjectState; o
     )
   }
 
-  if (versions.length === 0) {
-    return (
-      <div>
-        <EmptyState
-          icon="description"
-          title="Noch keine Berichtsversion"
-          hint="Im Chat: „Bericht erstellen“. Nur übernommene Ordner dürfen zitiert werden. Oder du beginnst selbst eine Fassung — jede Version ist unveränderlich."
-        />
-        <div className="flex justify-center">
-          <Button variant="primary" icon="edit_note" onClick={() => startEdit(null)}>
-            Bericht von Hand beginnen
-          </Button>
-        </div>
-      </div>
-    )
-  }
+  const handoverSelected = selectedId === 'synthesis'
 
   return (
     <div className="flex h-full gap-4">
       <div className="w-72 shrink-0 space-y-2 overflow-y-auto">
+        <Card className={`cursor-pointer p-3 transition-colors ${handoverSelected ? '!border-accent bg-accent-soft/30' : 'hover:border-accent-border'}`}>
+          <button type="button" className="w-full text-left" onClick={() => setSelectedId('synthesis')}>
+            <div className="text-sm font-medium text-fg">Aus den Quell-Synthesen</div>
+            <div className="mt-1 text-xs text-muted">Zusammenfassungen und Zitate mit Seite. Das geht an Penwright.</div>
+          </button>
+        </Card>
         {versions.map((v, i) => (
           <Card key={v.id} className={`cursor-pointer p-3 transition-colors ${selectedId === v.id ? '!border-accent bg-accent-soft/30' : 'hover:border-accent-border'}`}>
             <button className="w-full text-left" onClick={() => setSelectedId(v.id)}>
@@ -128,7 +120,19 @@ export default function ReportsTab({ state, onReload }: { state: ProjectState; o
         ))}
       </div>
 
-      {selected && (
+      {handoverSelected ? (
+        <Card className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-2 border-b border-hairline px-6 py-3">
+            <div className="text-xs text-muted">Entsteht aus den Synthesen auf dem Human Desk. Ältere Fassungen bleiben in der Liste.</div>
+            <Button icon="edit_note" onClick={() => startEdit(null)}>
+              Von Hand
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-6">
+            <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-fg">{handover}</pre>
+          </div>
+        </Card>
+      ) : selected ? (
         <Card className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <div className="flex items-center justify-between gap-2 border-b border-hairline px-6 py-3">
             <div className="text-xs text-muted">
@@ -149,7 +153,7 @@ export default function ReportsTab({ state, onReload }: { state: ProjectState; o
             <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-fg">{selected.content_markdown}</pre>
           </div>
         </Card>
-      )}
+      ) : null}
     </div>
   )
 }

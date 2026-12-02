@@ -130,7 +130,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
           <li>
             Rechts prüfen: <strong>Human Desk</strong> — Ordner öffnen, Citekey und Typ sehen, <strong>Übernehmen</strong>{' '}
             oder Ablehnen. Fehlt eine DOI, kann die KI einen Vorschlag legen — Metadaten übernimmst du in der Akte. Der{' '}
-            <strong>Agent-Desk</strong> ist nur zum Zuschauen, während die KI sucht. Dann Bericht aus übernommenen Quellen.
+            <strong>AI Desk</strong> listet gefundene Quellen. Die Synthese sitzt je Quelle auf dem Human Desk. Der Bericht entsteht daraus.
           </li>
           <li>
             Über <strong>Export</strong> nach Easy Writing schreiben. Artikel dort schreiben, Dossier beim Export in Easy
@@ -165,8 +165,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
             Artefakte; Chat und Notiz-Editor in der Mitte als Tabs.
           </li>
           <li>
-            <strong>Rechts (nur Research):</strong> Plan (Briefing und Stand), Agent-Desk (Zuschauen), Human Desk
-            (Übernehmen) und Bericht. Übernehmen setzt nur du, und nur auf dem Human Desk.
+            <strong>Rechts (nur Research):</strong> Plan, AI Desk (Liste der gefundenen Quellen), Human Desk
+            (Übernehmen und Synthese je Quelle), Träger und Bericht. Oben blendest du Seitenleiste, Chat und Desk aus.
+            Übernehmen setzt nur du, und nur auf dem Human Desk.
           </li>
           <li>
             <strong>Menüleiste (macOS):</strong> Unter dem App-Namen und unter <strong>Manual</strong> öffnet „Manual“ dieses
@@ -284,8 +285,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
             darf dort lesen; was in <em>diesen</em> Bericht soll, kopiert sie hierher. Du übernimmst erneut.
           </li>
           <li>
-            <strong>Arbeitsnotizen</strong> — je Teilfrage ein Pad im Untertab des Agent-Desks. Ohne Teilfrage bleibt
-            NOTES.md, auch hier unter Plan. Die KI hängt an, du kürzt. Kein Beleg — Bericht und BibTeX ignorieren die
+            <strong>Arbeitsnotizen</strong> — im Tab Plan (NOTES.md und, falls vorhanden, je Teilfrage). Der AI Desk ist nur
+            die Liste. Die KI hängt an, du kürzt. Kein Beleg — Bericht und BibTeX ignorieren die
             Dateien.
           </li>
         </Ul>
@@ -362,20 +363,20 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     body: (
       <>
         <Lead>
-          Rechts gibt es drei Tabs: <strong>Agent-Desk</strong> (zuschauen), <strong>Human Desk</strong> (prüfen und
-          übernehmen) und <strong>Bericht</strong>. Abstracts allein sind keine Quelle.
+          Rechts: <strong>AI Desk</strong> (Liste), <strong>Human Desk</strong> (prüfen, Synthese, übernehmen) und{' '}
+          <strong>Bericht</strong>. Abstracts allein sind keine Quelle. Seitenleiste, Chat und Desk blendest du oben aus.
         </Lead>
-        <H>Agent-Desk</H>
+        <H>AI Desk</H>
         <P>
-          Hier liegt, woran die KI gerade arbeitet: Suchtreffer und gelesene Texte, die noch keine Quelle sind. Jeder
-          Untertab einer Teilfrage hat eigene Notizen; „Alle“ zeigt sie nur zum Lesen, „Ohne Teilfrage“ ist das Pad von
-          Plan. Du kannst öffnen, mitlesen und die Notizen kürzen. Übernehmen gibt es hier nicht — das wäre zu früh.
+          Eine Liste der gefundenen Quellen: Titel, Jahr, ob der Text schon gelesen ist. Kein Ordner, kein Karten-Aufbau.
+          Übernehmen gibt es hier nicht.
         </P>
         <H>Human Desk</H>
         <P>
-          Nur angelegte Quellen. Du öffnest die Akte: Volltext, KI-Anmerkung, Citekey, Typ, DOI,{' '}
-          <strong>Übernehmen</strong> oder Ablehnen. Dieselbe Arbeit erscheint einmal (DOI, sonst URL). Sobald{' '}
-          <Code>add_source</Code> gelaufen ist, wandert der Ordner vom Agent-Desk hierher.
+          Nur angelegte Quellen, plus „Vermutlich sinnvoll“. Du öffnest die Akte: Volltext, Citekey,{' '}
+          <strong>Synthese</strong> (Zusammenfassung und Zitate mit Seite), <strong>Übernehmen</strong> oder Ablehnen.
+          Ohne Volltext wartet die Synthese, bis du PDF oder Text nachlegst. Sobald <Code>add_source</Code> gelaufen ist,
+          wandert die Quelle vom AI Desk hierher.
         </P>
         <H>Was du tust</H>
         <Ul>
@@ -473,12 +474,13 @@ export const MANUAL_SECTIONS: ManualSection[] = [
   },
   {
     id: 'aussagen',
-    title: 'Tab Aussagen',
+    title: 'Aussagen',
     body: (
       <>
         <P>
-          Claims sind Sätze, die im Bericht stehen sollen, plus Belegkanten zu Quellen. Die KI legt sie mit{' '}
-          <Code>link_claim_to_source</Code> an — inklusive widersprechender Quellen.
+          Einen Tab Synthese gibt es nicht. Die Synthese sitzt in der Akte auf dem Human Desk: Zusammenfassung plus die
+          Zitate, die für die Forschungsfrage zählen, mit Seite. Claims bleiben Belegkanten, die die KI mit{' '}
+          <Code>link_claim_to_source</Code> anlegt — inklusive widersprechender Quellen.
         </P>
         <H>Kanten</H>
         <Ul>
@@ -501,14 +503,15 @@ export const MANUAL_SECTIONS: ManualSection[] = [
   },
   {
     id: 'karte',
-    title: 'Tab Karte',
+    title: 'Karte',
     body: (
       <>
         <Lead>
-          Die Karte zeigt nur Entitäten, die in der Datenbank existieren: Quellen, Aussagen, Teilfragen. Keine freien
-          Zettel, keine erfundenen Knoten.
+          Den Tab Karte gibt es nicht mehr. Gefundene Quellen stehen als Liste auf dem AI Desk. Die grafische Aufbereitung
+          bleibt ein Werkzeug der KI, nicht eine Fläche in der App. Keine freien Zettel, keine erfundenen Knoten.
         </Lead>
-        <H>Ansichten</H>
+        <P>Die folgenden Ansichten sind kein Tab mehr. Die KI kann sie noch anfordern; du siehst sie nicht als Fläche.</P>
+        <H>Ansichten der KI</H>
         <Ul>
           <li>
             <strong>Live</strong> — aktuelle Daten. Layout Themen-Cluster oder Argumentkarte.
